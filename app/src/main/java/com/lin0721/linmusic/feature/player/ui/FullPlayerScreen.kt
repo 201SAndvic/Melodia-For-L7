@@ -77,12 +77,15 @@ fun FullPlayerScreen(
 
     val context = LocalContext.current
     val viewModel: PlayerViewModel = koinViewModel()
-    val songDetailState by viewModel.songDetailState.collectAsStateWithLifecycle()
+    var isLyricsFullScreen by remember { mutableStateOf(false) }
+    val windowClock = rememberPlayerWindowClock(viewModel.playerManager, isPlayerOpen && isPlaying && isLyricsFullScreen)
+    val windowVisible by windowClock.visible.collectAsState()
+    val songDetailState by viewModel.songDetailState.collectInPlayerWindow(windowClock)
     val songDetail = songDetailState.songDetail
     // 大播放按钮专用：弱网缓冲期间也要立刻显示"暂停中"图标，不能等音频真正流出的 isPlaying；
     // 歌词区/顶栏/队列等其他地方仍按严格的 isPlaying 判断，不受影响
     val playWhenReady by viewModel.playerManager.playWhenReady.collectAsStateWithLifecycle()
-    val currentLyricIndex by viewModel.currentLyricIndex.collectAsStateWithLifecycle()
+    val currentLyricIndex by viewModel.currentLyricIndex.collectInPlayerWindow(windowClock)
     val playContext by viewModel.playerManager.playContext.collectAsStateWithLifecycle()
     val sleepTimerRemaining by viewModel.sleepTimerRemaining.collectAsStateWithLifecycle()
     val commentsState by viewModel.commentsState.collectAsStateWithLifecycle()
@@ -95,7 +98,6 @@ fun FullPlayerScreen(
     val previousQueueItem by viewModel.playerManager.previousQueueItem.collectAsStateWithLifecycle()
     val nextQueueItem by viewModel.playerManager.nextQueueItem.collectAsStateWithLifecycle()
     var showQueueSheet by remember { mutableStateOf(false) }
-    var isLyricsFullScreen by remember { mutableStateOf(false) }
     var showMoreOptionsSheet by remember { mutableStateOf(false) }
     // 播放页信息卡片顺序/显隐编辑弹窗
     var showCardEditorSheet by remember { mutableStateOf(false) }
@@ -162,26 +164,6 @@ fun FullPlayerScreen(
             onLayoutChange = viewModel::saveFullPlayerCardLayout,
             onDismiss = { showCardEditorSheet = false }
         )
-    }
-
-    // 全屏歌词逐字滚动需要更密的进度回调
-    val fastPositionToken = remember { Any() }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val currentView = androidx.compose.ui.platform.LocalView.current
-    DisposableEffect(isLyricsFullScreen, isPlaying, optimizations, viewModel, lifecycle) {
-        fun updateFastClock() {
-            viewModel.playerManager.setFastPositionUpdates(fastPositionToken,
-                isLyricsFullScreen && isPlaying && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
-        }
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> updateFastClock() }
-        lifecycle.addObserver(observer)
-        updateFastClock()
-        com.lin0721.linmusic.core.log.PerformanceMonitor.mark("player_ui",
-            "display=${currentView.display?.displayId} lyrics=$isLyricsFullScreen playing=$isPlaying optimizations=${optimizations.enabledOptions.joinToString { it.key }} intervalMs=${viewModel.playerManager.positionUpdateInterval.value}")
-        onDispose {
-            lifecycle.removeObserver(observer)
-            viewModel.playerManager.setFastPositionUpdates(fastPositionToken, false)
-        }
     }
 
     val title = currentTrack.mediaMetadata.title?.toString() ?: ""
@@ -323,6 +305,7 @@ fun FullPlayerScreen(
             .clip(RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius))
             .background(Color.Black)
     ) {
+        PlayerWindowVisibilityProbe(windowClock)
         // While low-resource lyrics fully cover this screen, no hidden cover/card animations.
         // Navigation state and palette remain owned above this branch for a clean return.
         if (!suspendCoveredPlayer || !isLyricsFullScreen) {
@@ -553,29 +536,30 @@ fun FullPlayerScreen(
         )
 
         }
-        FullPlayerLyricsOverlay(
-            visible = isLyricsFullScreen,
-            songState = songDetailState,
-            colors = colors,
-            currentLyricIndex = currentLyricIndex,
-            title = title,
-            artist = artist,
-            hazeState = hazeState,
-            isPlaying = isPlaying,
-            currentPositionProvider = currentPositionProvider,
-            duration = duration,
-            playMode = playMode,
-            onSeek = { timeMs ->
-                viewModel.seekToTime(timeMs)
-            },
-            onClose = { isLyricsFullScreen = false },
-            onTogglePlay = onTogglePlay,
-            onPlayNext = viewModel.playerManager::playNext,
-            onPlayPrevious = viewModel.playerManager::playPrevious,
-            onToggleShuffle = viewModel.playerManager::toggleShuffle,
-            onToggleRepeat = viewModel.playerManager::toggleRepeat,
-            onMoreClick = { showMoreOptionsSheet = true }
-        )
+        CompositionLocalProvider(LocalPlayerWindowClock provides windowClock) {
+            FullPlayerLyricsOverlay(
+                visible = isLyricsFullScreen,
+                windowVisible = windowVisible,
+                songState = songDetailState,
+                colors = colors,
+                currentLyricIndex = currentLyricIndex,
+                title = title,
+                artist = artist,
+                hazeState = hazeState,
+                isPlaying = isPlaying,
+                currentPositionProvider = currentPositionProvider,
+                duration = duration,
+                playMode = playMode,
+                onSeek = { timeMs -> viewModel.seekToTime(timeMs) },
+                onClose = { isLyricsFullScreen = false },
+                onTogglePlay = onTogglePlay,
+                onPlayNext = viewModel.playerManager::playNext,
+                onPlayPrevious = viewModel.playerManager::playPrevious,
+                onToggleShuffle = viewModel.playerManager::toggleShuffle,
+                onToggleRepeat = viewModel.playerManager::toggleRepeat,
+                onMoreClick = { showMoreOptionsSheet = true }
+            )
+        }
 
         FullPlayerSheets(
             songState = songDetailState,

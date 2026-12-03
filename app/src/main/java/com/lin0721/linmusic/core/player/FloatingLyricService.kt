@@ -17,6 +17,7 @@ import android.widget.TextView
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.player.domain.lineIndexAt
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,8 @@ class FloatingLyricService : Service() {
     private var windowManager: WindowManager? = null
     private var floatingView: TextView? = null
 
-    private val lyricLines = mutableListOf<LyricLine>()
+    private var lyricLines: List<LyricLine> = emptyList()
+    private var lineIndex = -1
     private var currentSongId = -1L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -154,59 +156,38 @@ class FloatingLyricService : Service() {
                 val songId = mediaItem?.mediaId?.toLongOrNull() ?: -1L
                 if (songId != currentSongId) {
                     currentSongId = songId
-                    lyricLines.clear()
+                    lyricLines = emptyList()
+                    lineIndex = -1
                     lyricJob?.cancel()
                     if (songId != -1L) {
                         lyricJob = launch {
                             playerRepository.getLyrics(songId).collect { result ->
                                 result.onSuccess { lines ->
-                                    lyricLines.clear()
-                                    lyricLines.addAll(lines)
+                                    if (currentSongId != songId) return@onSuccess
+                                    lyricLines = lines
+                                    renderPosition(playerManager.currentPosition.value)
                                 }.onFailure {
                                     AppLogger.w(TAG, "悬浮歌词拉取失败 songId=$songId", it)
                                 }
                             }
                         }
-                    } else {
-                        floatingView?.text = "Melodia 播放器"
                     }
                 }
+                renderPosition(playerManager.currentPosition.value)
             }
         }
 
         positionJob = serviceScope.launch {
-            playerManager.currentPosition.collectLatest { positionMs ->
-                if (lyricLines.isNotEmpty()) {
-                    val index = findLyricIndex(lyricLines, positionMs)
-                    if (index in lyricLines.indices) {
-                        floatingView?.text = lyricLines[index].text
-                    }
-                } else {
-                    val curTrack = playerManager.currentTrack.value
-                    if (curTrack != null) {
-                        floatingView?.text = curTrack.mediaMetadata.title?.toString() ?: "Melodia 播放器"
-                    } else {
-                        floatingView?.text = "Melodia 播放器"
-                    }
-                }
-            }
+            playerManager.currentPosition.collect { renderPosition(it) }
         }
     }
 
-    private fun findLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
-        var lo = 0
-        var hi = lines.size - 1
-        var result = -1
-        while (lo <= hi) {
-            val mid = (lo + hi) / 2
-            if (lines[mid].timeMs <= positionMs) {
-                result = mid
-                lo = mid + 1
-            } else {
-                hi = mid - 1
-            }
-        }
-        return result
+    private fun renderPosition(positionMs: Long) {
+        val view = floatingView ?: return
+        lineIndex = lyricLines.lineIndexAt(positionMs, lineIndex)
+        val text = lyricLines.getOrNull(lineIndex)?.text
+            ?: playerManager.currentTrack.value?.mediaMetadata?.title ?: "Melodia 播放器"
+        if (!android.text.TextUtils.equals(view.text, text)) view.text = text
     }
 
     override fun onDestroy() {

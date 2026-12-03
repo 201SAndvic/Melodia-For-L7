@@ -24,3 +24,19 @@ data class LyricLine(
 // 歌词行在 LazyColumn 里展示用的稳定 key：不能只用 timeMs，逐字歌词里作词/作曲等信息行经常共享同一个
 // 时间戳（常见于都标在 0ms），必须叠加下标兜底，否则同名时间戳会撞出 Compose 的 key 重复崩溃
 fun lyricLineKey(index: Int, line: LyricLine): String = "${line.timeMs}_$index"
+
+/** Last line starting at or before [positionMs], or -1 during the intro. */
+internal fun List<LyricLine>.lineIndexAt(positionMs: Long, previous: Int = -1): Int {
+    // Most ticks are inside the same line. Confirm both boundaries even after a backward seek.
+    if (previous >= -1 && previous < size &&
+        (previous < 0 || this[previous].timeMs <= positionMs) &&
+        (previous == lastIndex || positionMs < this[previous + 1].timeMs)
+    ) return previous
+    var lo = 0
+    var hi = size
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (this[mid].timeMs <= positionMs) lo = mid + 1 else hi = mid
+    }
+    return lo - 1
+}

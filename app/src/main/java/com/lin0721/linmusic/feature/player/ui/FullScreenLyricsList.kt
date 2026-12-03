@@ -33,6 +33,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -49,6 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.player.LyricClockRequest
+import com.lin0721.linmusic.core.preferences.PerformanceOptimization
+import com.lin0721.linmusic.core.ui.layout.LocalPerformanceOptimizations
 import com.lin0721.linmusic.core.player.domain.lyricLineKey
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
@@ -76,10 +81,27 @@ fun ColumnScope.FullScreenLyricsList(
     secondarySpacing: Int = 6,
     advancedKaraokeEffect: Boolean = true,
     isPlaying: Boolean = true,
+    lyricsVisible: Boolean = true,
     onSeek: (Long) -> Unit,
     onLyricClick: (LyricLine) -> Unit
 ) {
     val density = LocalDensity.current
+    val windowClock = LocalPlayerWindowClock.current
+    val lineOnly = LocalPerformanceOptimizations.current.enabled(PerformanceOptimization.LINE_HIGHLIGHT)
+    val currentRowVisible by remember(lazyListState, currentIndex) {
+        derivedStateOf { lazyListState.layoutInfo.visibleItemsInfo.any { it.index == currentIndex } }
+    }
+    val request = remember(lyrics, currentIndex, isLoading, lineOnly, currentRowVisible) {
+        if (isLoading || lyrics.isEmpty()) null else {
+            val line = if (!lineOnly && currentRowVisible) lyrics.getOrNull(currentIndex) else null
+            val start = line?.let { row -> row.words.minOfOrNull { row.timeMs + it.startOffsetMs } }
+            val end = line?.let { row -> row.words.maxOfOrNull { row.timeMs + it.startOffsetMs + it.durationMs } }
+            LyricClockRequest(lyrics.getOrNull(currentIndex + 1)?.timeMs,
+                start, end)
+        }
+    }
+    SideEffect { windowClock?.content(request) }
+    DisposableEffect(windowClock) { onDispose { windowClock?.content(null) } }
 
     LaunchedEffect(currentIndex, isUserScrolling, viewportHeightPx, secondaryMode, lineSpacing, secondarySpacing) {
         if (!isUserScrolling && currentIndex in lyrics.indices && viewportHeightPx > 0f) {
@@ -197,6 +219,7 @@ fun ColumnScope.FullScreenLyricsList(
                         secondarySpacing = secondarySpacing,
                         advancedKaraokeEffect = advancedKaraokeEffect,
                         isPlaying = isPlaying,
+                        rowVisible = lyricsVisible && isCurrent && currentRowVisible,
                         onClick = { onLyricClick(line) }
                     )
                 }

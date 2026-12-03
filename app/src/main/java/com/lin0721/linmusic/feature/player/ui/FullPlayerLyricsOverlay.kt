@@ -16,6 +16,7 @@ import dev.chrisbanes.haze.HazeState
 @Composable
 fun FullPlayerLyricsOverlay(
     visible: Boolean,
+    windowVisible: Boolean = true,
     songState: PlayerSongDetailState,
     colors: PlayerBackdropPalette,
     currentLyricIndex: Int,
@@ -66,6 +67,7 @@ fun FullPlayerLyricsOverlay(
             onClose = onClose,
             onDragClose = onClose,
             isPlaying = isPlaying,
+            lyricsVisible = visible && windowVisible,
             currentPositionProvider = currentPositionProvider,
             duration = duration,
             onTogglePlay = onTogglePlay,

@@ -41,8 +41,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
@@ -196,11 +194,11 @@ class PlayerViewModel(
         }
     }
 
-    private val _currentLyricIndex = MutableStateFlow(-1)
-    val currentLyricIndex: StateFlow<Int> = _currentLyricIndex.asStateFlow()
-
     private val _songDetailState = MutableStateFlow(PlayerSongDetailState())
     val songDetailState: StateFlow<PlayerSongDetailState> = _songDetailState.asStateFlow()
+    val currentLyricIndex = observedLyricIndex(
+        viewModelScope, songDetailState.map { it.lyrics }, playerManager.currentPosition
+    )
 
     private val commentsController = CommentsSectionController(
         scope = viewModelScope,
@@ -229,7 +227,6 @@ class PlayerViewModel(
         loadLikedSongIds()
         observeLikedState()
         observeTrackChanges()
-        observePosition()
     }
 
     private fun observeLikedState() {
@@ -299,64 +296,47 @@ class PlayerViewModel(
     }
 
     private fun observeTrackChanges() {
-        val songIds = playerManager.currentTrack
-            .map { it?.mediaId?.toLongOrNull() ?: -1L }
-            .distinctUntilChanged()
-            .onEach { songId ->
-                currentSongId = songId
-                clearState(songId > 0L && songId in songLikeRepository.likedSongIds.value)
-                commentsController.pauseLoadingFor("R_SO_4_$songId")
-            }
-            .shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
         val policy = settingsPreferences.performanceOptimizations.map { it.cardLoadPolicy }.distinctUntilChanged()
-
         viewModelScope.launch {
-            songIds.collectLatest { songId ->
-                if (songId > 0) playerRepository.getChorusStartTime(songId).collect { result ->
-                    if (currentSongId == songId) _songDetailState.update { it.copy(chorusStartMs = result.getOrNull()) }
+            playerManager.currentTrack.map { it?.mediaId?.toLongOrNull() ?: -1L }.collectPlayerPageTracks(
+                subscribers = _songDetailState.subscriptionCount,
+                onTrackChanged = { songId ->
+                    currentSongId = songId
+                    artistRelatedJob?.cancel()
+                    clearState(songId > 0L && songId in songLikeRepository.likedSongIds.value)
+                    commentsController.pauseLoadingFor("R_SO_4_$songId")
+                }
+            ) { songId ->
+                if (songId > 0) launch {
+                    playerRepository.getChorusStartTime(songId).collect { result ->
+                        _songDetailState.update { it.copy(chorusStartMs = result.getOrNull()) }
+                    }
+                }
+                launch { loadLyrics(songId) }
+                // Changing a card option must not clear/reload lyrics or other independent cards.
+                launch {
+                    policy.map { it.artists }.distinctUntilChanged().collectLatest { enabled ->
+                        loadSongDetail(songId, enrichArtists = enabled)
+                    }
+                }
+                launch {
+                    policy.map { it.wiki }.distinctUntilChanged().collectLatest { enabled ->
+                        if (enabled) loadSongWiki(songId)
+                        else _songDetailState.update { it.copy(songWiki = null, isSongWikiLoading = false) }
+                    }
+                }
+                launch {
+                    policy.map { it.comments }.distinctUntilChanged().collect { enabled ->
+                        if (enabled) commentsController.load("R_SO_4_$songId")
+                        else commentsController.pauseLoadingFor("R_SO_4_$songId")
+                    }
                 }
             }
-        }
-
-        // Changing a card option must not clear/reload lyrics or other independent cards.
-        viewModelScope.launch {
-            songIds.collectLatest { songId -> if (songId != -1L) loadLyrics(songId) }
-        }
-        viewModelScope.launch {
-            songIds.combine(policy.map { it.artists }.distinctUntilChanged()) { id, enabled -> id to enabled }
-                .distinctUntilChanged().collectLatest { (id, enabled) ->
-                    if (id != -1L) loadSongDetail(id, enrichArtists = enabled)
-                }
-        }
-        viewModelScope.launch {
-            songIds.combine(policy.map { it.wiki }.distinctUntilChanged()) { id, enabled -> id to enabled }
-                .distinctUntilChanged().collectLatest { (id, enabled) ->
-                    if (id != -1L && enabled) loadSongWiki(id)
-                    else _songDetailState.update { it.copy(songWiki = null, isSongWikiLoading = false) }
-                }
-        }
-        viewModelScope.launch {
-            songIds.combine(policy.map { it.comments }.distinctUntilChanged()) { id, enabled -> id to enabled }
-                .distinctUntilChanged().collectLatest { (id, enabled) ->
-                    if (id != -1L && enabled) commentsController.load("R_SO_4_$id")
-                    else commentsController.pauseLoadingFor("R_SO_4_$id")
-                }
         }
     }
 
     private fun clearState(isLiked: Boolean = false) {
         _songDetailState.value = PlayerSongDetailState(isLiked = isLiked)
-        _currentLyricIndex.value = -1
-    }
-
-    private fun observePosition() {
-        viewModelScope.launch {
-            playerManager.currentPosition.collectLatest { positionMs ->
-                val lines = _songDetailState.value.lyrics
-                if (lines.isEmpty()) return@collectLatest
-                _currentLyricIndex.value = findLyricIndex(lines, positionMs)
-            }
-        }
     }
 
     private suspend fun loadLyrics(songId: Long) {
@@ -483,22 +463,6 @@ class PlayerViewModel(
             }
         }
         _songDetailState.update { it.copy(isArtistAlbumsLoading = false) }
-    }
-
-    private fun findLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
-        var lo = 0
-        var hi = lines.size - 1
-        var result = -1
-        while (lo <= hi) {
-            val mid = (lo + hi) / 2
-            if (lines[mid].timeMs <= positionMs) {
-                result = mid
-                lo = mid + 1
-            } else {
-                hi = mid - 1
-            }
-        }
-        return result
     }
 
     fun retryComments() {

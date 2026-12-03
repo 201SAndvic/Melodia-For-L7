@@ -87,8 +87,7 @@ class PlayerManager(
 
     private val controllerHolder = MediaControllerHolder(context)
     private val controllerInitMutex = Mutex()
-    private val fastPositionSubscribers = mutableSetOf<Any>()
-    private var slowProgressUpdates = false
+    private val positionPolicy = PositionUpdatePolicy()
     private val playbackQueue = PlaybackQueue()
     private val progress = PlaybackProgressTracker(scope, controllerHolder)
     private val stateStore = PlaybackStateStore(scope, playbackPreferences)
@@ -108,7 +107,6 @@ class PlayerManager(
 
     val currentPosition: StateFlow<Long> = progress.currentPosition
     val duration: StateFlow<Long> = progress.duration
-    val positionUpdateInterval: StateFlow<Long> = progress.updateInterval
     val sleepTimerRemaining: StateFlow<Long> = sleepTimer.remaining
     val playContext: StateFlow<String?> = playbackQueue.playContext
     val currentIndex: StateFlow<Int> = playbackQueue.currentIndex
@@ -177,12 +175,13 @@ class PlayerManager(
             settingsPreferences.performanceOptimizations
                 .map { it.enabled(com.lin0721.linmusic.core.preferences.PerformanceOptimization.SLOW_PROGRESS) }
                 .distinctUntilChanged().collect { enabled ->
-                slowProgressUpdates = enabled
-                progress.setUpdateInterval(positionIntervalFor(fastPositionSubscribers.isNotEmpty(), enabled))
+                positionPolicy.slowProgress = enabled
+                progress.refreshClock()
             }
         }
         progress.start(
             isPlaying = { _isPlaying.value },
+            policy = positionPolicy,
             onTick = { positionMs ->
                 val dur = progress.duration.value
                 val songId = _currentTrack.value?.mediaId?.toLongOrNull() ?: -1L
@@ -202,13 +201,12 @@ class PlayerManager(
         )
     }
 
-    fun setPositionUpdateInterval(intervalMs: Long) {
-        progress.setUpdateInterval(intervalMs)
-    }
-
-    fun setFastPositionUpdates(token: Any, enabled: Boolean) {
-        if (enabled) fastPositionSubscribers.add(token) else fastPositionSubscribers.remove(token)
-        progress.setUpdateInterval(positionIntervalFor(fastPositionSubscribers.isNotEmpty(), slowProgressUpdates))
+    internal fun setLyricClockRequest(token: Any, displayId: Int, visible: Boolean, request: LyricClockRequest?) {
+        if (positionPolicy.set(token, request)) progress.refreshClock()
+        val ms = currentPosition.value
+        PerformanceMonitor.mark("player_ui", "display=$displayId visible=$visible " +
+            "mode=${if (request == null) "idle" else if (request.wordsStartMs != null) "words" else "line"} " +
+            "windows=${positionPolicy.windowCount} fast=${positionPolicy.fastWindowCount(ms)} intervalMs=${positionPolicy.delayMs(ms)}")
     }
 
     fun setSleepTimer(minutes: Int) {
@@ -798,6 +796,7 @@ class PlayerManager(
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         _isPlaying.value = isPlaying
+        progress.refreshClock()
         if (isPlaying) {
             consecutiveErrors = 0
             trackLastPauseElapsedMs?.let { trackPausedAccumMs += SystemClock.elapsedRealtime() - it }

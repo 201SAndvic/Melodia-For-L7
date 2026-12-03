@@ -66,6 +66,7 @@ fun FullScreenLyricsView(
     onClose: () -> Unit,
     onDragClose: () -> Unit = onClose,
     isPlaying: Boolean,
+    lyricsVisible: Boolean = true,
     currentPositionProvider: () -> Long,
     duration: Long,
     onTogglePlay: () -> Unit,
@@ -246,6 +247,7 @@ fun FullScreenLyricsView(
                 secondarySpacing = fullScreenLyricSecondarySpacing,
                 advancedKaraokeEffect = fullScreenKaraokeAdvancedEffect,
                 isPlaying = isPlaying,
+                lyricsVisible = lyricsVisible,
                 onSeek = handleSeek,
                 onLyricClick = { line ->
                     timerJob?.cancel()

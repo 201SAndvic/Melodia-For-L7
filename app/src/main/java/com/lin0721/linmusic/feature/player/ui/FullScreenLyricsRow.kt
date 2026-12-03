@@ -43,6 +43,7 @@ fun FullScreenLyricsRow(
     secondarySpacing: Int = 6,
     advancedKaraokeEffect: Boolean = true,
     isPlaying: Boolean = true,
+    rowVisible: Boolean = true,
     onClick: () -> Unit
 ) {
     val optimizations = com.lin0721.linmusic.core.ui.layout.LocalPerformanceOptimizations.current
@@ -140,8 +141,9 @@ fun FullScreenLyricsRow(
                 lineHeight = mainLineHeight,
                 textAlign = textAlign,
                 advancedEffect = advancedKaraokeEffect,
-                isPlaying = isPlaying
-             )
+                isPlaying = isPlaying,
+                rowVisible = rowVisible
+            )
         } else {
             Text(
                 text = line.text,

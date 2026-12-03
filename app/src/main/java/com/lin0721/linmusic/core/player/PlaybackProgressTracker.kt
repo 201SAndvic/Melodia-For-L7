@@ -2,11 +2,12 @@ package com.lin0721.linmusic.core.player
 
 import androidx.media3.common.Player
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // 进度轮询：按可调间隔从控制器读取播放进度，并维护当前时长
 class PlaybackProgressTracker(
@@ -20,15 +21,15 @@ class PlaybackProgressTracker(
     private val _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration.asStateFlow()
 
-    private val _updateInterval = MutableStateFlow(1000L)
-    val updateInterval: StateFlow<Long> = _updateInterval.asStateFlow()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    fun setUpdateInterval(intervalMs: Long) {
-        _updateInterval.value = intervalMs
-    }
+    // Wake the single sampler even when it was waiting for a 1s idle interval.
+    // Do not cancel an in-flight tick: it may be completing queue or persistence work.
+    fun refreshClock() { wake.trySend(Unit) }
 
     fun setPosition(positionMs: Long) {
         _currentPosition.value = positionMs
+        refreshClock()
     }
 
     fun setDuration(durationMs: Long) {
@@ -51,17 +52,19 @@ class PlaybackProgressTracker(
         }
     }
 
-    fun start(isPlaying: () -> Boolean, onTick: suspend (positionMs: Long) -> Unit) {
+    internal fun start(isPlaying: () -> Boolean, policy: PositionUpdatePolicy, onTick: suspend (positionMs: Long) -> Unit) {
         scope.launch {
             while (true) {
                 // 只有当播放器处于就绪播放状态时，才去轮询更新当前进度，防止在切歌缓冲时读到残留或脏进度值
                 val isReady = controller.playbackState == Player.STATE_READY
-                if (isPlaying() && isReady) {
+                val playing = isPlaying() && isReady
+                if (playing) {
                     val curPos = controller.currentPosition
                     _currentPosition.value = curPos
                     onTick(curPos)
                 }
-                delay(_updateInterval.value)
+                val delayMs = if (playing) policy.delayMs(_currentPosition.value) else NORMAL_POSITION_INTERVAL_MS
+                withTimeoutOrNull(delayMs) { wake.receive() }
             }
         }
     }

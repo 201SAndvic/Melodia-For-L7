@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.player.domain.LyricLine
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private const val TAG = "KaraokeLyricRow"
 
@@ -54,29 +55,8 @@ private class LyricLayoutInfo(
     val wordLayouts: List<WordLayout>,
     val lineLayouts: List<LineLayout>,
     val wordsByLine: List<List<WordLayout>>
-)
-
-// 基于高精度系统时钟的时钟插值器，将播放器底层轮询进度转换为 60/120fps 平滑进度
-private class LyricTimeInterpolator {
-    private var basePositionMs: Long = 0L
-    private var anchorRealtimeNano: Long = 0L
-    private var lastObservedRawPosition: Long = -1L
-
-    fun getSmoothPosition(rawPosition: Long, isPlaying: Boolean): Long {
-        val nowNano = SystemClock.elapsedRealtimeNanos()
-        if (rawPosition != lastObservedRawPosition) {
-            lastObservedRawPosition = rawPosition
-            basePositionMs = rawPosition
-            anchorRealtimeNano = nowNano
-        }
-        return if (isPlaying) {
-            val elapsedMs = (nowNano - anchorRealtimeNano) / 1_000_000L
-            val clampedElapsed = elapsedMs.coerceIn(0L, 500L)
-            basePositionMs + clampedElapsed
-        } else {
-            basePositionMs
-        }
-    }
+) {
+    val schedule = KaraokeSweepSchedule(wordsByLine.map { row -> row.map { it.startMs..it.endMs } })
 }
 
 // 计算单行当前进度的擦除右边界，包含词内比例与词间过渡
@@ -111,12 +91,12 @@ private fun calculateLineProgressRight(
                 val nextWord = wordsOnLine[i + 1]
                 if (relativeProgress < nextWord.startMs) {
                     val gapDuration = (nextWord.startMs - word.endMs).coerceAtLeast(1)
-                    if (gapDuration <= 300) {
+                    if (gapDuration <= SHORT_WORD_GAP_MS) {
                         val gapRatio = (relativeProgress - word.endMs).toFloat() / gapDuration
                         val bridgeX = word.right + (nextWord.left - word.right) * gapRatio
                         maxRight = maxRight.coerceAtLeast(bridgeX)
                     } else {
-                        val bridgeTime = 60L
+                        val bridgeTime = LONG_WORD_BRIDGE_MS
                         val gapElapsed = relativeProgress - word.endMs
                         if (gapElapsed < bridgeTime) {
                             val gapRatio = gapElapsed.toFloat() / bridgeTime
@@ -147,22 +127,12 @@ fun KaraokeLyricRow(
     lineHeight: TextUnit = (fontSize.value * 1.35f).sp,
     textAlign: TextAlign = TextAlign.Start,
     advancedEffect: Boolean = true,
-    isPlaying: Boolean = true
+    isPlaying: Boolean = true,
+    rowVisible: Boolean = true
 ) {
     var textLayoutResult by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
     val currentPositionProviderState = rememberUpdatedState(currentPositionProvider)
-    val timeInterpolator = remember(line) { LyricTimeInterpolator() }
-    var frameTick by remember(line) { mutableLongStateOf(0L) }
-
-    LaunchedEffect(isPlaying, line) {
-        if (isPlaying) {
-            while (isActive) {
-                withFrameNanos { frameNano ->
-                    frameTick = frameNano
-                }
-            }
-        }
-    }
+    var drawPosition by remember(line) { mutableLongStateOf(Long.MIN_VALUE) }
 
     // 在排版结果解析后，仅计算并缓存一次每个字词与行的物理渲染坐标，彻底避免每帧重复调用 getBoundingBox 的 JNI 开销
     val lyricLayoutInfo = remember(line, textLayoutResult) {
@@ -229,6 +199,26 @@ fun KaraokeLyricRow(
         }
     }
 
+    LaunchedEffect(lyricLayoutInfo, isPlaying, rowVisible) {
+        val schedule = lyricLayoutInfo?.schedule ?: return@LaunchedEffect
+        if (!rowVisible) return@LaunchedEffect
+        // A new sample (including a seek) or a pause/resume cancels all old frames and timers.
+        snapshotFlow { currentPositionProviderState.value() }.collectLatest { rawPosition ->
+            val anchor = SystemClock.elapsedRealtime()
+            while (true) {
+                val elapsed = (SystemClock.elapsedRealtime() - anchor).coerceIn(0L, KARAOKE_INTERPOLATION_MS)
+                val position = rawPosition - line.timeMs + if (isPlaying) elapsed else 0L
+                drawPosition = schedule.drawPosition(position)
+                if (!isPlaying) break
+                when (val wait = schedule.nextWakeMs(position, KARAOKE_INTERPOLATION_MS - elapsed)) {
+                    null -> break
+                    0L -> withFrameNanos { }
+                    else -> delay(wait)
+                }
+            }
+        }
+    }
+
     val boxAlignment = when (textAlign) {
         TextAlign.Center -> Alignment.Center
         TextAlign.End -> Alignment.CenterEnd
@@ -269,14 +259,9 @@ fun KaraokeLyricRow(
                             CompositingStrategy.Offscreen else CompositingStrategy.Auto
                     }
                     .drawWithContent {
-                        val unused = frameTick
                         drawContent()
                         val info = lyricLayoutInfo ?: return@drawWithContent
-                        val smoothPosition = timeInterpolator.getSmoothPosition(
-                            currentPositionProviderState.value(),
-                            isPlaying
-                        )
-                        val relativeProgress = smoothPosition - line.timeMs
+                        val relativeProgress = drawPosition
                         val featherPx = 18.dp.toPx()
 
                         // 逐行进行流光渐变推进遮罩擦除
@@ -339,13 +324,13 @@ fun KaraokeLyricRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
-                        val unused = frameTick
                         val info = lyricLayoutInfo
                         if (info == null) {
                             alpha = 0f
                         } else {
                             alpha = 1f
                             clip = true
+                            val relativeProgress = drawPosition
                             shape = object : Shape {
                                 override fun createOutline(
                                     size: Size,
@@ -353,12 +338,6 @@ fun KaraokeLyricRow(
                                     density: Density
                                 ): Outline {
                                     val path = androidx.compose.ui.graphics.Path()
-                                    val smoothPosition = timeInterpolator.getSmoothPosition(
-                                        currentPositionProviderState.value(),
-                                        isPlaying
-                                    )
-                                    val relativeProgress = smoothPosition - line.timeMs
-
                                     info.lineLayouts.forEachIndexed { lineIndex, lineLayout ->
                                         val maxRight = calculateLineProgressRight(lineIndex, lineLayout, info, relativeProgress)
                                         if (maxRight > lineLayout.left) {

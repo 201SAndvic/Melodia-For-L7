@@ -12,6 +12,7 @@ import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.player.PlayerManager
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.player.domain.lineIndexAt
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.preferences.LyricInfoOutputSettings
 import com.lin0721.linmusic.core.preferences.LyricInfoLanguageMode
@@ -24,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -40,7 +41,6 @@ class ExternalLyricCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lyriconAdapter = LyriconAdapter(context)
 
-    private var lyricFetchJob: Job? = null
     private var languageJob: Job? = null
     private var languageSongId: Long = -1L
     private var currentLanguage = ""
@@ -55,15 +55,14 @@ class ExternalLyricCoordinator(
     private var originalTitle: String = ""
     private var originalArtist: String = ""
     private var originalAlbum: String = ""
-    private var originalDurationMs: Long = 0L
 
     private var displayedTitle: String = ""
     private var currentLyricInfoJson: String = ""
 
-    private var isSuperLyricEnabled = false
-    private var isLyricInfoEnabled = false
-    private var isBluetoothLyricEnabled = false
-    private var isLyriconEnabled = false
+    private var outputs = ExternalLyricOutputs()
+    private val subscriptions = ExternalLyricSubscriptions(
+        scope, playerManager.currentPosition, ::fetchLyrics, ::handlePositionChanged
+    )
     private var isShowTranslation = true
 
     var onMetadataChanged: (() -> Unit)? = null
@@ -75,91 +74,96 @@ class ExternalLyricCoordinator(
 
     private fun observeSettings() {
         scope.launch {
-            settingsPreferences.lyricInfoOutputSettings.collectLatest { value ->
+            settingsPreferences.lyricInfoOutputSettings.collect { value ->
                 lyricInfoSettings = value
                 lyricInfoSettingsReady = true
-                rebuildLyricInfo()
-                refreshLyricInfoLanguage()
-                onMetadataChanged?.invoke()
-            }
-        }
-        scope.launch {
-            settingsPreferences.superLyricEnabled.distinctUntilChanged().collectLatest { enabled ->
-                isSuperLyricEnabled = enabled
-                if (enabled) {
-                    SuperLyricHelper.registerPublisher()
-                    dispatchSuperLyricCurrentLine()
-                } else {
-                    SuperLyricHelper.unregisterPublisher()
+                if (outputs.lyricInfo) {
+                    rebuildLyricInfo()
+                    refreshLyricInfoLanguage()
+                    onMetadataChanged?.invoke()
                 }
             }
         }
-
         scope.launch {
-            settingsPreferences.lyricInfoEnabled.distinctUntilChanged().collectLatest { enabled ->
-                isLyricInfoEnabled = enabled
-                rebuildLyricInfo()
-                if (!enabled) languageJob?.cancel() else refreshLyricInfoLanguage()
-                onMetadataChanged?.invoke()
-            }
+            combine(
+                settingsPreferences.superLyricEnabled, settingsPreferences.lyricInfoEnabled,
+                settingsPreferences.bluetoothLyricEnabled, settingsPreferences.lyriconEnabled
+            ) { superLyric, lyricInfo, bluetooth, lyricon ->
+                ExternalLyricOutputs(superLyric, lyricInfo, bluetooth, lyricon)
+            }.distinctUntilChanged().collect { updateOutputs(it) }
         }
 
         scope.launch {
-            settingsPreferences.bluetoothLyricEnabled.distinctUntilChanged().collectLatest { enabled ->
-                isBluetoothLyricEnabled = enabled
-                if (!enabled) {
-                    displayedTitle = originalTitle
-                } else {
-                    updateBluetoothTitleForIndex(currentLyricIndex)
-                }
-                onMetadataChanged?.invoke()
-            }
-        }
-
-        scope.launch {
-            settingsPreferences.lyriconEnabled.distinctUntilChanged().collectLatest { enabled ->
-                isLyriconEnabled = enabled
-                lyriconAdapter.setEnabled(enabled)
-                if (enabled && currentSongId != -1L) {
-                    lyriconAdapter.updateSong(
-                        songId = currentSongId.toString(),
-                        title = originalTitle,
-                        artist = originalArtist,
-                        durationMs = originalDurationMs,
-                        lines = currentLines
-                    )
-                }
-            }
-        }
-
-        scope.launch {
-            settingsPreferences.fullScreenLyricShowTranslation.distinctUntilChanged().collectLatest { show ->
+            settingsPreferences.fullScreenLyricShowTranslation.distinctUntilChanged().collect { show ->
                 isShowTranslation = show
-                if (isBluetoothLyricEnabled) {
+                if (!playerManager.isPlaying.value) return@collect
+                if (outputs.bluetooth) {
                     updateBluetoothTitleForIndex(currentLyricIndex)
+                    onMetadataChanged?.invoke()
                 }
-                onMetadataChanged?.invoke()
                 dispatchSuperLyricCurrentLine()
             }
         }
     }
 
+    private fun updateOutputs(next: ExternalLyricOutputs) {
+        val previous = outputs
+        outputs = next
+        val playing = playerManager.isPlaying.value
+        if (next.needsLine && !previous.needsLine) {
+            currentLyricIndex = currentLines.lineIndexAt(playerManager.currentPosition.value)
+        }
+        if (next.superLyric != previous.superLyric) {
+            if (next.superLyric) {
+                SuperLyricHelper.registerPublisher()
+                if (playing) dispatchSuperLyricCurrentLine()
+            } else SuperLyricHelper.unregisterPublisher()
+        }
+        if (next.lyricon != previous.lyricon) {
+            lyriconAdapter.setEnabled(next.lyricon)
+            if (next.lyricon && currentSongId != -1L) {
+                publishLyriconSong()
+                lyriconAdapter.updatePlaybackState(playing, playerManager.currentPosition.value)
+            }
+        }
+        if (next.lyricInfo != previous.lyricInfo) {
+            if (next.lyricInfo) refreshLyricInfoLanguage() else {
+                languageJob?.cancel()
+                languageJob = null
+            }
+            rebuildLyricInfo()
+        }
+        if (next.bluetooth != previous.bluetooth) {
+            if (next.bluetooth && playing) updateBluetoothTitleForIndex(currentLyricIndex)
+            else displayedTitle = originalTitle
+        }
+        if (next.lyricInfo != previous.lyricInfo || next.bluetooth != previous.bluetooth) {
+            onMetadataChanged?.invoke()
+        }
+        updateSubscriptions()
+    }
+
+    private fun updateSubscriptions() {
+        subscriptions.update(currentSongId, outputs, currentLines.isNotEmpty())
+        PerformanceMonitor.mark("external_lyric_subscriptions",
+            "songId=$currentSongId hud=${outputs.lyricInfo} bluetooth=${outputs.bluetooth} " +
+                "superLyric=${outputs.superLyric} lyricon=${outputs.lyricon} position=${subscriptions.observingPosition}")
+    }
+
+    private fun publishLyriconSong() = lyriconAdapter.updateSong(
+        currentSongId.toString(), originalTitle, originalArtist, playerManager.duration.value, currentLines
+    )
+
     private fun observePlayback() {
         scope.launch {
-            playerManager.currentTrack.collectLatest { mediaItem ->
+            playerManager.currentTrack.collect { mediaItem ->
                 handleTrackChanged(mediaItem)
             }
         }
 
         scope.launch {
-            playerManager.isPlaying.collectLatest { isPlaying ->
+            playerManager.isPlaying.collect { isPlaying ->
                 handlePlayStateChanged(isPlaying)
-            }
-        }
-
-        scope.launch {
-            playerManager.currentPosition.collectLatest { positionMs ->
-                handlePositionChanged(positionMs)
             }
         }
     }
@@ -170,100 +174,100 @@ class ExternalLyricCoordinator(
         originalTitle = meta?.title?.toString() ?: ""
         originalArtist = meta?.artist?.toString() ?: ""
         originalAlbum = meta?.albumTitle?.toString() ?: ""
-        displayedTitle = originalTitle
 
         if (songId != currentSongId) {
             currentSongId = songId
+            displayedTitle = originalTitle
             currentLines = emptyList()
             currentLyricIndex = -1
             currentLyricInfoJson = ""
-            lyricFetchJob?.cancel()
             languageJob?.cancel()
             languageJob = null
-            val generation = lyricInfoPublication.beginTrack()
+            lyricInfoPublication.beginTrack()
             currentLanguage = ""
             languageSongId = -1L
-            rebuildLyricInfo()
-            onMetadataChanged?.invoke()
+            updateSubscriptions()
+        } else if (outputs.bluetooth && playerManager.isPlaying.value) {
+            updateBluetoothTitleForIndex(currentLyricIndex)
+        } else {
+            displayedTitle = originalTitle
+        }
+        if (outputs.lyricInfo) rebuildLyricInfo()
+        if (outputs.lyricInfo || outputs.bluetooth) onMetadataChanged?.invoke()
+    }
 
-            if (songId != -1L) {
-                lyricFetchJob = scope.launch {
-                    playbackRepository.getLyrics(songId).collect { result ->
-                        result.onSuccess { lines ->
-                            if (!lyricInfoPublication.acceptLyrics(generation, lines)) return@onSuccess
-                            currentLines = lines
-                            refreshLyricInfoLanguage()
-                            rebuildLyricInfo()
-                            onMetadataChanged?.invoke()
-
-                            if (isLyriconEnabled) {
-                                lyriconAdapter.updateSong(
-                                    songId = songId.toString(),
-                                    title = originalTitle,
-                                    artist = originalArtist,
-                                    durationMs = originalDurationMs,
-                                    lines = currentLines
-                                )
-                            }
-                            dispatchSuperLyricCurrentLine()
-                        }.onFailure {
-                            AppLogger.w(TAG, "外部歌词加载失败: songId=$songId", it)
-                        }
+    private suspend fun fetchLyrics(songId: Long) {
+        val generation = lyricInfoPublication.generation
+        playbackRepository.getLyrics(songId).collect { result ->
+            result.onSuccess { lines ->
+                if (!outputs.needsLyrics || currentSongId != songId ||
+                    !lyricInfoPublication.acceptLyrics(generation, lines)) return@onSuccess
+                currentLines = lines
+                updateSubscriptions()
+                if (outputs.needsLine) {
+                    currentLyricIndex = lines.lineIndexAt(playerManager.currentPosition.value)
+                    if (playerManager.isPlaying.value) {
+                        if (outputs.bluetooth) updateBluetoothTitleForIndex(currentLyricIndex)
+                        dispatchSuperLyricCurrentLine()
                     }
                 }
-            } else {
-                onMetadataChanged?.invoke()
+                if (outputs.lyricInfo) {
+                    refreshLyricInfoLanguage()
+                    rebuildLyricInfo()
+                }
+                if (outputs.lyricInfo || outputs.bluetooth) onMetadataChanged?.invoke()
+                if (outputs.lyricon) publishLyriconSong()
+            }.onFailure {
+                AppLogger.w(TAG, "外部歌词加载失败: songId=$songId", it)
             }
-        } else {
-            onMetadataChanged?.invoke()
         }
     }
 
     private fun handlePlayStateChanged(isPlaying: Boolean) {
         if (!isPlaying) {
-            if (isSuperLyricEnabled) {
+            if (outputs.superLyric) {
                 val data = SuperLyricData()
                     .setTitle(originalTitle)
                     .setArtist(originalArtist)
                 SuperLyricHelper.sendStop(data)
             }
-            if (isBluetoothLyricEnabled && displayedTitle != originalTitle) {
+            if (outputs.bluetooth && displayedTitle != originalTitle) {
                 displayedTitle = originalTitle
                 onMetadataChanged?.invoke()
             }
         } else {
             dispatchSuperLyricCurrentLine()
-            if (isBluetoothLyricEnabled) {
+            if (outputs.bluetooth) {
                 updateBluetoothTitleForIndex(currentLyricIndex)
                 onMetadataChanged?.invoke()
             }
         }
-        if (isLyriconEnabled) {
+        if (outputs.lyricon) {
             lyriconAdapter.updatePlaybackState(isPlaying, playerManager.currentPosition.value)
         }
     }
 
     private fun handlePositionChanged(positionMs: Long) {
-        if (currentLines.isNotEmpty()) {
-            val newIndex = findLyricIndex(currentLines, positionMs)
+        if (outputs.needsLine && currentLines.isNotEmpty()) {
+            val newIndex = currentLines.lineIndexAt(positionMs, currentLyricIndex)
             if (newIndex != currentLyricIndex) {
                 currentLyricIndex = newIndex
                 if (playerManager.isPlaying.value) {
                     dispatchSuperLyricCurrentLine()
-                    if (isBluetoothLyricEnabled) {
+                    if (outputs.bluetooth) {
                         updateBluetoothTitleForIndex(newIndex)
                         onMetadataChanged?.invoke()
                     }
                 }
             }
         }
-        if (isLyriconEnabled) {
+        if (outputs.lyricon) {
             lyriconAdapter.updatePlaybackState(playerManager.isPlaying.value, positionMs)
         }
     }
 
     private fun updateBluetoothTitleForIndex(index: Int) {
-        if (!isBluetoothLyricEnabled) {
+        if (!outputs.bluetooth) {
             displayedTitle = originalTitle
             return
         }
@@ -281,7 +285,7 @@ class ExternalLyricCoordinator(
     }
 
     private fun dispatchSuperLyricCurrentLine() {
-        if (!isSuperLyricEnabled || currentSongId == -1L || currentLines.isEmpty()) return
+        if (!outputs.superLyric || currentSongId == -1L || currentLines.isEmpty()) return
         val index = currentLyricIndex
         val line = currentLines.getOrNull(index) ?: return
         if (line.text.isBlank()) return
@@ -319,7 +323,7 @@ class ExternalLyricCoordinator(
     }
 
     private fun rebuildLyricInfo() {
-        if (!isLyricInfoEnabled || !lyricInfoSettingsReady || currentSongId == -1L) {
+        if (!outputs.lyricInfo || !lyricInfoSettingsReady || currentSongId == -1L) {
             currentLyricInfoJson = ""
             return
         }
@@ -334,7 +338,7 @@ class ExternalLyricCoordinator(
     }
 
     private fun refreshLyricInfoLanguage() {
-        if (!isLyricInfoEnabled || !lyricInfoSettingsReady || lyricInfoSettings.mode != LyricInfoLanguageMode.AUTO ||
+        if (!outputs.lyricInfo || !lyricInfoSettingsReady || lyricInfoSettings.mode != LyricInfoLanguageMode.AUTO ||
             currentSongId == -1L || currentLines.none { !it.translation.isNullOrBlank() } ||
             currentLines.any { LyricInfoOutputPolicy.isInstrumental(it.text) } ||
             languageSongId == currentSongId || languageJob?.isActive == true) return
@@ -363,14 +367,14 @@ class ExternalLyricCoordinator(
     }
 
     fun applyToMediaMetadata(builder: MediaMetadata.Builder, original: MediaMetadata): MediaMetadata {
-        if (isBluetoothLyricEnabled && displayedTitle.isNotBlank()) {
+        // Without a Bluetooth override, the player's metadata already has the new track title;
+        // the coordinator's track observer may still be processing the previous song.
+        if (outputs.bluetooth && displayedTitle.isNotBlank()) {
             builder.setTitle(displayedTitle)
-        } else {
-            builder.setTitle(originalTitle.ifBlank { original.title })
         }
 
         val existingExtras = original.extras
-        if (isLyricInfoEnabled && currentLyricInfoJson.isNotBlank()) {
+        if (outputs.lyricInfo && currentLyricInfoJson.isNotBlank()) {
             val bundle = if (existingExtras != null) Bundle(existingExtras) else Bundle()
             bundle.putString("lyricInfo", currentLyricInfoJson)
             builder.setExtras(bundle)
@@ -383,28 +387,11 @@ class ExternalLyricCoordinator(
         return builder.build()
     }
 
-    private fun findLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
-        var lo = 0
-        var hi = lines.size - 1
-        var result = -1
-        while (lo <= hi) {
-            val mid = (lo + hi) / 2
-            if (lines[mid].timeMs <= positionMs) {
-                result = mid
-                lo = mid + 1
-            } else {
-                hi = mid - 1
-            }
-        }
-        return result
-    }
-
     fun release() {
-        if (isSuperLyricEnabled) {
+        if (outputs.superLyric) {
             SuperLyricHelper.unregisterPublisher()
         }
         lyriconAdapter.release()
-        lyricFetchJob?.cancel()
         languageJob?.cancel()
         scope.cancel()
         onMetadataChanged = null
