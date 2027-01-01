@@ -636,6 +636,7 @@ class PlaylistViewModel(
     fun deleteCommentItem(comment: CommentItem) = commentsController.deleteComment(comment)
     fun openCommentFloor(comment: CommentItem) = commentsController.openFloor(comment)
     fun loadMoreCommentFloor() = commentsController.loadMoreFloor()
+    fun retryCommentFloor() = commentsController.retryFloor()
     fun closeCommentFloor() = commentsController.closeFloor()
 
     // 加载历史日推可用日期

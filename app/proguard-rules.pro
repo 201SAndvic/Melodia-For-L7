@@ -81,3 +81,6 @@
     static ** CREATOR;
 }
 -keep class com.hchen.superlyricapi.** { *; }
+
+# Optional Media3 FFmpeg renderer and JNI entry points.
+-keep class androidx.media3.decoder.ffmpeg.** { *; }

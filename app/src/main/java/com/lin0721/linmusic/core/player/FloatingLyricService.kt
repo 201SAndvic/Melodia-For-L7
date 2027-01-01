@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.os.IBinder
 import android.view.GestureDetector
 import android.view.Gravity
@@ -26,8 +29,21 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
+
+internal fun LyricLine.highlightEnd(positionMs: Long): Int {
+    if (words.isEmpty()) return text.length
+    var end = 0
+    for (word in words) {
+        if (timeMs + word.startOffsetMs > positionMs) break
+        val start = text.indexOf(word.text, end)
+        if (start < 0) return text.length
+        end = start + word.text.length
+    }
+    return end
+}
 
 private const val TAG = "FloatingLyricService"
 
@@ -45,6 +61,7 @@ class FloatingLyricService : Service() {
     private var floatingView: TextView? = null
 
     private var lyricLines: List<LyricLine> = emptyList()
+    private var renderedThrough = -1
     private var lineIndex = -1
     private var currentSongId = -1L
 
@@ -158,14 +175,20 @@ class FloatingLyricService : Service() {
                     currentSongId = songId
                     lyricLines = emptyList()
                     lineIndex = -1
+                    renderedThrough = -1
                     lyricJob?.cancel()
+                    positionJob?.cancel()
                     if (songId != -1L) {
                         lyricJob = launch {
                             playerRepository.getLyrics(songId).collect { result ->
                                 result.onSuccess { lines ->
                                     if (currentSongId != songId) return@onSuccess
                                     lyricLines = lines
+                                    positionJob?.cancel()
                                     renderPosition(playerManager.currentPosition.value)
+                                    if (lines.isNotEmpty()) positionJob = serviceScope.launch {
+                                        playerManager.currentPosition.collect { renderPosition(it) }
+                                    }
                                 }.onFailure {
                                     AppLogger.w(TAG, "悬浮歌词拉取失败 songId=$songId", it)
                                 }
@@ -177,17 +200,19 @@ class FloatingLyricService : Service() {
             }
         }
 
-        positionJob = serviceScope.launch {
-            playerManager.currentPosition.collect { renderPosition(it) }
-        }
     }
 
     private fun renderPosition(positionMs: Long) {
         val view = floatingView ?: return
         lineIndex = lyricLines.lineIndexAt(positionMs, lineIndex)
-        val text = lyricLines.getOrNull(lineIndex)?.text
-            ?: playerManager.currentTrack.value?.mediaMetadata?.title ?: "Melodia 播放器"
-        if (!android.text.TextUtils.equals(view.text, text)) view.text = text
+        val line = lyricLines.getOrNull(lineIndex)
+        val text = line?.text ?: playerManager.currentTrack.value?.mediaMetadata?.title?.toString() ?: "Melodia 播放器"
+        val end = line?.highlightEnd(positionMs) ?: text.length
+        if (end == renderedThrough && android.text.TextUtils.equals(view.text, text)) return
+        renderedThrough = end
+        view.text = if (end >= text.length) text else SpannableString(text).apply {
+            setSpan(ForegroundColorSpan(0x99FFFFFF.toInt()), end, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     override fun onDestroy() {

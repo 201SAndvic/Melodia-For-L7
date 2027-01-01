@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.comment.ui
 
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -156,8 +157,7 @@ fun CommentsPreviewCard(
                     }
                 }
                 is CommentsState.Success -> {
-                    val allComments = (commentsState.hotComments + commentsState.comments)
-                        .distinctBy { it.commentId }
+                    val allComments = rememberVisibleComments(commentsState)
                         .take(2)
 
                     if (allComments.isEmpty()) {
@@ -275,6 +275,7 @@ fun CommentRowItem(
     }
 
     // 只有底部弹窗/全屏列表里的完整行才响应点击回复/长按菜单，预览卡片里的迷你行保持静态展示
+    val filters = CommentFilters.current()
     val isInteractive = contentMaxLines == Int.MAX_VALUE
     var showActionMenu by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -434,6 +435,17 @@ fun CommentRowItem(
                                     context.startActivity(android.content.Intent.createChooser(intent, "分享评论"))
                                 }
                             )
+                            if (onDeleteClick == null && comment.user.userId > 0L) {
+                                CommentActionMenuItem(
+                                    icon = Icons.Rounded.Block,
+                                    label = "屏蔽此用户",
+                                    onClick = {
+                                        showActionMenu = false
+                                        filters.block(comment.user)
+                                        com.lin0721.linmusic.core.ui.components.ToastManager.showToast("已屏蔽，可在评论区黑名单中解除")
+                                    }
+                                )
+                            }
                             if (onDeleteClick != null) {
                                 CommentActionMenuItem(
                                     icon = Icons.Rounded.Delete,
@@ -662,6 +674,10 @@ fun MvInlineCommentsView(
     modifier: Modifier = Modifier
 ) {
     var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
+    val blockedUsers = CommentFilters.current().users
+    LaunchedEffect(blockedUsers) {
+        if (replyTarget?.user?.userId?.toString() in blockedUsers.keys) replyTarget = null
+    }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
@@ -738,8 +754,7 @@ fun MvInlineCommentsView(
                     }
                 }
                 is CommentsState.Success -> {
-                    val allComments = (commentsState.hotComments + commentsState.comments)
-                        .distinctBy { it.commentId }
+                    val allComments = rememberVisibleComments(commentsState)
 
                     if (allComments.isEmpty()) {
                         Box(
@@ -747,20 +762,21 @@ fun MvInlineCommentsView(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "暂无评论",
+                                text = if (commentsState.hasMore) "加载更多评论" else "暂无评论",
+                                modifier = Modifier.clickable(enabled = commentsState.hasMore && !commentsState.isLoadingMore, onClick = onLoadMore),
                                 color = TextGray,
                                 fontSize = 14.sp
                             )
                         }
                     } else {
                         val listState = rememberLazyListState()
-                        val shouldLoadMore by remember(listState) {
+                        val shouldLoadMore by remember(listState, allComments.size) {
                             derivedStateOf {
                                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                                 lastVisible >= allComments.size - 3
                             }
                         }
-                        LaunchedEffect(shouldLoadMore, commentsState.hasMore, commentsState.isLoadingMore) {
+                        LaunchedEffect(shouldLoadMore, commentsState.hasMore, allComments.size) {
                             if (shouldLoadMore && commentsState.hasMore && !commentsState.isLoadingMore) {
                                 onLoadMore()
                             }
@@ -793,6 +809,9 @@ fun MvInlineCommentsView(
                                         { onDeleteClick(comment) }
                                     } else null
                                 )
+                            }
+                            if (commentsState.hasMore && !commentsState.isLoadingMore) {
+                                item { androidx.compose.material3.TextButton(onClick = onLoadMore) { Text("加载更多") } }
                             }
                             if (commentsState.isLoadingMore) {
                                 item {

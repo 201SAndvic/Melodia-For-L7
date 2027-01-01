@@ -465,6 +465,10 @@ class PlayerViewModel(
         _songDetailState.update { it.copy(isArtistAlbumsLoading = false) }
     }
 
+    fun ensureComments(mediaId: String) {
+        if (mediaId.toLongOrNull() == currentSongId) commentsController.load("R_SO_4_$currentSongId")
+    }
+
     fun retryComments() {
         commentsController.retry()
     }
@@ -493,6 +497,7 @@ class PlayerViewModel(
     fun deleteCommentItem(comment: CommentItem) = commentsController.deleteComment(comment)
     fun openCommentFloor(comment: CommentItem) = commentsController.openFloor(comment)
     fun loadMoreCommentFloor() = commentsController.loadMoreFloor()
+    fun retryCommentFloor() = commentsController.retryFloor()
     fun closeCommentFloor() = commentsController.closeFloor()
 
     private var artistRelatedJob: Job? = null

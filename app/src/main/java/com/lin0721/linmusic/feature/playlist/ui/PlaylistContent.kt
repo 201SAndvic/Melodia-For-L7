@@ -129,10 +129,12 @@ fun PlaylistContent(
 
     // ── 定位当前播放歌曲：目标不在已加载/未过滤出的范围内时展示悬浮按钮
     val targetTrackId = currentTrackId?.toLongOrNull()
-    val belongsToPlaylist = targetTrackId != null && if (playlist.trackIds.isNotEmpty()) {
-        playlist.trackIds.any { it.id == targetTrackId }
-    } else {
-        playlist.tracks.any { it.id == targetTrackId }
+    val belongsToPlaylist = remember(playlist.trackIds, playlist.tracks, targetTrackId) {
+        targetTrackId != null && if (playlist.trackIds.isNotEmpty()) {
+            playlist.trackIds.any { it.id == targetTrackId }
+        } else {
+            playlist.tracks.any { it.id == targetTrackId }
+        }
     }
     // 曲目行在 LazyColumn 里的起始下标：header + 视条件出现的胶囊行/日期行
     val trackListStartIndex = 1 +
@@ -140,7 +142,9 @@ fun PlaylistContent(
         (if (playlist.id == -1L && showHistoryDatePicker) 1 else 0) +
         (if (playlist.id == -2L) 1 else 0)
 
-    val targetIndexInFiltered = if (targetTrackId == null) -1 else filteredTracks.indexOfFirst { it.id == targetTrackId }
+    val targetIndexInFiltered = remember(filteredTracks, targetTrackId) {
+        if (targetTrackId == null) -1 else filteredTracks.indexOfFirst { it.id == targetTrackId }
+    }
     val isTargetVisibleOnScreen by remember(targetIndexInFiltered, trackListStartIndex, historySongsLoading) {
         derivedStateOf {
             if (targetIndexInFiltered < 0 || historySongsLoading) return@derivedStateOf false
@@ -428,7 +432,7 @@ fun PlaylistContent(
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = LocalBottomOverlayInset.current + 16.dp)
+                    .padding(end = 16.dp, bottom = LocalBottomOverlayInset.current + 72.dp)
                     .size(48.dp)
             ) {
                 if (isLoadingMoreTracks) {

@@ -17,6 +17,7 @@ import com.lin0721.linmusic.R
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.feature.cloud.data.CloudInfoRequest
 import com.lin0721.linmusic.feature.cloud.data.CloudPublishRequest
+import com.lin0721.linmusic.core.network.WeakNetworkCache
 import com.lin0721.linmusic.feature.cloud.data.CloudUploadApi
 import com.lin0721.linmusic.feature.cloud.data.CloudUploadCheckRequest
 import com.lin0721.linmusic.feature.cloud.data.NosTokenRequest
@@ -45,6 +46,7 @@ const val EXTRA_CLOUD_UPLOAD_TASK_ID = "extra_cloud_upload_task_id"
 // 独立于 CloudViewModel 的生命周期，退出云盘页/切后台都不中断
 class CloudUploadService : Service() {
 
+    private val weakNetworkCache: WeakNetworkCache by inject()
     private val uploadManager: CloudUploadManager by inject()
     private val cloudUploadApi: CloudUploadApi by inject()
     private val nosUploadClient: NosUploadClient by inject()
@@ -189,6 +191,7 @@ class CloudUploadService : Service() {
             if (!pubResp.isSuccess) throw IOException("发布失败 code=${pubResp.code}")
 
             apply { it.copy(status = UploadStatus.SUCCESS, progress = 1f) }
+            weakNetworkCache.invalidateMetadata()
             uploadManager.notifyPublished()
         } catch (e: Exception) {
             AppLogger.w(TAG, "上传失败 file=${task.fileName}", e)

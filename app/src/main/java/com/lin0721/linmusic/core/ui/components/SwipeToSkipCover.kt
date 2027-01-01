@@ -249,7 +249,9 @@ fun SwipeToSkipCover(
     var displayedCoverUrl by remember { mutableStateOf(coverUrl) }
     var displayedCurrentKey by remember { mutableStateOf(currentKey) }
     var outgoingSlideInfo by remember { mutableStateOf<OutgoingSlideInfo?>(null) }
-    if (!isTransitioning) {
+    var syncedKey by remember { mutableStateOf(currentKey) }
+    // 保留出场封面，等新曲目的同步逻辑先拿到旧快照。
+    if (!isTransitioning && !isDragActive && settleJob?.isActive != true && syncedKey == currentKey) {
         val currentKeyStr = currentKey.toString()
         val prevKeyStr = previousKey?.toString()
         val nextKeyStr = nextKey?.toString()
@@ -270,7 +272,6 @@ fun SwipeToSkipCover(
     val canSwipeToPrevious = displayedPreviousCoverUrl != null
     val canSwipeToNext = displayedNextCoverUrl != null
 
-    var syncedKey by remember { mutableStateOf(currentKey) }
     var pendingSlideInKey by remember { mutableStateOf<Any?>(null) }
     if (!isDragActive && settleJob?.isActive != true && syncedKey != currentKey) {
         val matchesNext = displayedNextKey != null && displayedNextKey.toString() == currentKey.toString()

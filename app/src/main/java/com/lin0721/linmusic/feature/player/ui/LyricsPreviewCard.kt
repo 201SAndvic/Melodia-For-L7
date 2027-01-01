@@ -94,7 +94,7 @@ fun LyricsCard(
 
     // 当前行实际换行数，由 LyricsPreview 里当前行 Text 的 onTextLayout 回报，用来动态撑高预览区
     var currentLineWrapLines by remember { mutableIntStateOf(1) }
-    val hasCurrentTranslation = lyrics.getOrNull(currentIndex)?.translation != null
+    val hasCurrentTranslation = settings.showTranslation && lyrics.getOrNull(currentIndex)?.translation != null
     val extraWrapLines = (currentLineWrapLines - 1).coerceAtLeast(0)
     val targetViewportHeight = LyricsBaseViewportHeight +
         LyricItemHeightNoTransEst * extraWrapLines +
@@ -159,6 +159,7 @@ fun LyricsCard(
                 } else {
                     LyricsPreview(
                         lyrics = lyrics,
+                        showTranslation = settings.showTranslation,
                         currentIndex = currentIndex,
                         inactiveColor = inactiveLyricColor,
                         onCurrentLineLayout = { currentLineWrapLines = it }
@@ -193,6 +194,7 @@ fun LyricsPreview(
     lyrics: List<LyricLine>,
     currentIndex: Int,
     inactiveColor: Color,
+    showTranslation: Boolean = true,
     onCurrentLineLayout: (Int) -> Unit
 ) {
     val itemSpacingDp = LyricItemSpacing
@@ -204,7 +206,7 @@ fun LyricsPreview(
     val lazyListState = rememberLazyListState()
     var cardHeightPx by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(currentIndex) {
+    LaunchedEffect(currentIndex, showTranslation, cardHeightPx > 0f) {
         if (currentIndex < 0 || currentIndex >= lyrics.size) return@LaunchedEffect
 
         val cardHeightDp = with(density) { cardHeightPx.toDp() }
@@ -214,7 +216,7 @@ fun LyricsPreview(
             lazyListState.animateScrollToItem(index = 0, scrollOffset = 0)
             return@LaunchedEffect
         }
-        val hasTranslation   = lyrics[currentIndex].translation != null
+        val hasTranslation   = showTranslation && lyrics[currentIndex].translation != null
         val itemHeightPx     = with(density) {
             if (hasTranslation) itemHeightWithTransDpEst.toPx() else itemHeightNoDpEst.toPx()
         }
@@ -287,7 +289,7 @@ fun LyricsPreview(
                     onTextLayout = { if (isCurrent) onCurrentLineLayout(it.lineCount) },
                     modifier   = Modifier.fillMaxWidth()
                 )
-                if (line.translation != null) {
+                if (showTranslation && line.translation != null) {
                     Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
                     Text(
                         text      = line.translation,

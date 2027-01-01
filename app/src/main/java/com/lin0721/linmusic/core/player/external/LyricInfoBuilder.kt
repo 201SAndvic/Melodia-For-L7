@@ -90,8 +90,8 @@ object LyricInfoBuilder {
         json.put("artist", artist)
         json.put("songId", songId)
         json.put("lyricType", 0)
-        json.put("provider", "com.lin0721.linmusic")
-        json.put("source", "com.lin0721.linmusic")
+        json.put("provider", com.lin0721.linmusic.BuildConfig.APPLICATION_ID)
+        json.put("source", com.lin0721.linmusic.BuildConfig.APPLICATION_ID)
         json.put("noLyric", hasNoLyric)
 
         if (!album.isNullOrBlank()) {

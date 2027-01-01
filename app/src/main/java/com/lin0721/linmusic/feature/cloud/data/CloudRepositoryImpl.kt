@@ -1,15 +1,21 @@
 package com.lin0721.linmusic.feature.cloud.data
 
 import com.lin0721.linmusic.core.network.apiFlow
+import com.lin0721.linmusic.core.network.WeakNetworkCache
+import kotlinx.coroutines.flow.onEach
 import com.lin0721.linmusic.feature.cloud.domain.CloudQuota
 import com.lin0721.linmusic.feature.cloud.domain.toDomain
 import kotlinx.coroutines.flow.Flow
 
 class CloudRepositoryImpl(
-    private val apiService: CloudApi
+    private val apiService: CloudApi,
+    private val cache: WeakNetworkCache
 ) : CloudRepository {
 
-    override fun getCloudSongs(limit: Int, offset: Int): Flow<Result<CloudPage>> = apiFlow(
+    override fun getCloudSongs(limit: Int, offset: Int): Flow<Result<CloudPage>> =
+        cache.cached("cloud:$limit:$offset") { requestCloudPage(limit, offset) }
+
+    private fun requestCloudPage(limit: Int, offset: Int): Flow<Result<CloudPage>> = apiFlow(
         request = { apiService.getCloudSongs(CloudListRequest(limit = limit, offset = offset)) },
         isSuccess = { it.isSuccess },
         code = { it.code },
@@ -32,7 +38,7 @@ class CloudRepositoryImpl(
         isSuccess = { it.isSuccess },
         code = { it.code },
         transform = {}
-    )
+    ).onEach { if (it.isSuccess) cache.invalidateMetadata() }
 
     override fun matchCloudSong(userId: Long, songId: Long, adjustSongId: Long): Flow<Result<Unit>> = apiFlow(
         request = {
@@ -41,5 +47,5 @@ class CloudRepositoryImpl(
         isSuccess = { it.isSuccess },
         code = { it.code },
         transform = {}
-    )
+    ).onEach { if (it.isSuccess) cache.invalidateMetadata() }
 }

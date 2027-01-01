@@ -1,7 +1,10 @@
 package com.lin0721.linmusic.feature.playlist.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
@@ -58,6 +61,14 @@ fun PlaylistSongOptionsSheet(
     // 额外操作项
     extraOptions: @Composable ColumnScope.() -> Unit = {}
 ) {
+    val showComments = remember(track.id) { androidx.compose.runtime.mutableStateOf(false) }
+    if (showComments.value) {
+        com.lin0721.linmusic.core.comment.ui.SongComments(track.id, onDismiss) {
+            onDismiss()
+            onRequireLogin()
+        }
+        return
+    }
     ModalBottomSheet(
         sheetMaxWidth = MelodiaSheetWidth,
         onDismissRequest = onDismiss,
@@ -69,6 +80,7 @@ fun PlaylistSongOptionsSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
                         .padding(bottom = MelodiaSpacing.md)
                 ) {
@@ -132,6 +144,12 @@ fun PlaylistSongOptionsSheet(
                                 onDismiss()
                                 onAddToPlayNext(track)
                             }
+                        )
+
+                        if (track.id > 0) OptionRow(
+                            icon = Icons.Default.Comment,
+                            text = "评论",
+                            onClick = { showComments.value = true }
                         )
 
                         val likeIcon = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder
@@ -220,7 +238,7 @@ fun PlaylistSongOptionsSheet(
                         extraOptions()
                     }
                 }
-
+    
         }
     }
 }

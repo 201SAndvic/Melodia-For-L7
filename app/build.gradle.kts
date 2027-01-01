@@ -36,7 +36,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.lin0721.linmusic"
+        applicationId = "com.vic201.l7melodia"
         minSdk = 26
         targetSdk = 36
         // CI 打 tag 发布时通过 -PreleaseVersionCode/-PreleaseVersionName 覆盖，本地构建保持默认值
@@ -62,6 +62,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -88,6 +89,12 @@ android {
             // AppLogger 内部调用 android.util.Log，纯 JVM 单测下未做该 mock 会直接抛异常
             isReturnDefaultValues = true
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.sources.baselineProfiles?.addStaticSourceDirectory("src/main/baselineProfiles")
     }
 }
 

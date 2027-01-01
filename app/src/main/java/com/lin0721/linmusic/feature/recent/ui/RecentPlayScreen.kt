@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Text
@@ -129,9 +129,9 @@ private fun RecentPlayList(
     ) {
         when (tab) {
             RecentTab.SONG -> {
-                songGroups.forEach { group ->
-                    stickyHeader(key = "header_${group.label}") { DayHeader(group.label) }
-                    items(group.items, key = { "${group.label}_${it.track.id}" }) { song ->
+                songGroups.forEachIndexed { groupIndex, group ->
+                    stickyHeader(key = "header_${groupIndex}") { DayHeader(group.label) }
+                    itemsIndexed(group.items, key = { index, item -> "song_${groupIndex}_${item.track.id}_$index" }) { _, song ->
                         val track = song.track
                         SongRow(
                             data = SongRowData(
@@ -150,9 +150,9 @@ private fun RecentPlayList(
             }
 
             RecentTab.PLAYLIST -> {
-                playlistGroups.forEach { group ->
-                    stickyHeader(key = "header_${group.label}") { DayHeader(group.label) }
-                    items(group.items, key = { "${group.label}_${it.id}" }) { playlist ->
+                playlistGroups.forEachIndexed { groupIndex, group ->
+                    stickyHeader(key = "header_${groupIndex}") { DayHeader(group.label) }
+                    itemsIndexed(group.items, key = { index, item -> "playlist_${groupIndex}_${item.id}_$index" }) { _, playlist ->
                         EntityRow(
                             data = EntityRowData(
                                 id = playlist.id,
@@ -168,9 +168,9 @@ private fun RecentPlayList(
             }
 
             RecentTab.ALBUM -> {
-                albumGroups.forEach { group ->
-                    stickyHeader(key = "header_${group.label}") { DayHeader(group.label) }
-                    items(group.items, key = { "${group.label}_${it.id}" }) { album ->
+                albumGroups.forEachIndexed { groupIndex, group ->
+                    stickyHeader(key = "header_${groupIndex}") { DayHeader(group.label) }
+                    itemsIndexed(group.items, key = { index, item -> "album_${groupIndex}_${item.id}_$index" }) { _, album ->
                         EntityRow(
                             data = EntityRowData(
                                 id = album.id,

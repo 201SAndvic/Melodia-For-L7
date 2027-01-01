@@ -197,6 +197,7 @@ class ArtistMvPlayerViewModel(
     fun deleteCommentItem(comment: CommentItem) = commentsController.deleteComment(comment)
     fun openCommentFloor(comment: CommentItem) = commentsController.openFloor(comment)
     fun loadMoreCommentFloor() = commentsController.loadMoreFloor()
+    fun retryCommentFloor() = commentsController.retryFloor()
     fun closeCommentFloor() = commentsController.closeFloor()
 
     fun toggleLike(mvId: Long) {

@@ -6,7 +6,8 @@ import com.lin0721.linmusic.core.player.data.PlaybackRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 private const val TAG = "SimilarRoamingController"
@@ -15,7 +16,7 @@ private const val TAG = "SimilarRoamingController"
 class SimilarRoamingController(
     private val scope: CoroutineScope,
     private val repository: PlaybackRepository,
-    private val settingsPreferences: SettingsPreferences,
+    settingsPreferences: SettingsPreferences,
     private val queue: PlaybackQueue,
     private val stateStore: PlaybackStateStore
 ) {
@@ -29,6 +30,7 @@ class SimilarRoamingController(
         private const val TARGET_UNPLAYED = 20
     }
 
+    private val autoPlayNext = settingsPreferences.autoPlayNext.stateIn(scope, SharingStarted.Eagerly, false)
     private var roamingJob: Job? = null
     private var generation = 0L
 
@@ -59,11 +61,11 @@ class SimilarRoamingController(
     }
 
     // 播放到队列末尾且临近结束时触发续接
-    suspend fun onProgressTick(songId: Long, remainingMs: Long) {
+    fun onProgressTick(songId: Long, remainingMs: Long) {
         if (queue.upcomingCount > 0) return
         if (remainingMs > PREFETCH_THRESHOLD_MS) return
         if (lastTriggeredSongId == songId) return
-        if (!settingsPreferences.autoPlayNext.first()) return
+        if (!autoPlayNext.value) return
 
         lastTriggeredSongId = songId
         queue.setPlayContext(CONTEXT_ROAMING)

@@ -83,7 +83,7 @@ fun ActionButtons(
                 onClick = onQueueClick,
                 modifier = Modifier.offset(x = if (compact) 4.dp else 12.dp)
             ) {
-                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null, tint = TextGray, modifier = Modifier.size(if (compact) 28.dp else 30.dp))
+                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = if (compact) "切换播放队列与卡片" else "播放队列", tint = TextGray, modifier = Modifier.size(if (compact) 28.dp else 30.dp))
             }
         }
     }

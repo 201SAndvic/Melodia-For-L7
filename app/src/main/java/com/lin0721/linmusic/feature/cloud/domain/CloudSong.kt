@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.cloud.domain
 
+@kotlinx.serialization.Serializable
 data class CloudSong(
     val songId: Long,
     val name: String,
@@ -14,6 +15,7 @@ data class CloudSong(
     val isUnmatched: Boolean
 )
 
+@kotlinx.serialization.Serializable
 data class CloudQuota(
     val usedBytes: Long,
     val maxBytes: Long,

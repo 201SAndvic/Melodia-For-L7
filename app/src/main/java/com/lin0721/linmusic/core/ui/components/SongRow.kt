@@ -7,12 +7,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.lin0721.linmusic.LocalGlobalOverlayOpen
+import com.lin0721.linmusic.core.preferences.PerformanceOptimization
+import com.lin0721.linmusic.core.ui.layout.LocalPerformanceOptimizations
 import com.lin0721.linmusic.core.download.DownloadPreferences
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.DownloadedGreen
@@ -73,7 +77,6 @@ data class SongRowData(
     val title: String,
     val artist: String,
     val coverUrl: String?,
-    val isVip: Boolean = false,
     val durationText: String? = null
 )
 
@@ -151,23 +154,6 @@ fun SongRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (data.isVip) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), RoundedCornerShape(3.dp))
-                            .border(BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(3.dp))
-                            .padding(horizontal = MelodiaSpacing.xs, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "VIP",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 10.sp
-                        )
-                    }
-                }
             }
             Spacer(Modifier.height(MelodiaSpacing.xxs))
             Text(
@@ -220,8 +206,10 @@ private fun PlayingEqualizerBars(color: Color, animate: Boolean) {
     val bar2 = remember { Animatable(13f) }
     val bar3 = remember { Animatable(8f) }
 
-    LaunchedEffect(animate) {
-        if (!animate) return@LaunchedEffect
+    val running = animate && !LocalGlobalOverlayOpen.current &&
+        !LocalPerformanceOptimizations.current.enabled(PerformanceOptimization.SIMPLE_DECORATIONS)
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
         coroutineScope {
             launch {
                 while (isActive) {
@@ -244,19 +232,20 @@ private fun PlayingEqualizerBars(color: Color, animate: Boolean) {
         }
     }
 
-    Row(
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.height(16.dp)
-    ) {
-        listOf(bar1.value, bar2.value, bar3.value).forEach { barHeight ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(barHeight.dp)
-                    .background(color, RoundedCornerShape(1.dp))
+    // 在绘制阶段读取动画值，每帧只更新音柱像素，不再重新测量歌曲行。
+    Canvas(Modifier.size(width = 13.dp, height = 16.dp)) {
+        fun drawBar(index: Int, height: Float) {
+            val pixels = height.dp.toPx()
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(index * 5.dp.toPx(), size.height - pixels),
+                size = Size(3.dp.toPx(), pixels),
+                cornerRadius = CornerRadius(1.dp.toPx())
             )
         }
+        drawBar(0, bar1.value)
+        drawBar(1, bar2.value)
+        drawBar(2, bar3.value)
     }
 }
 

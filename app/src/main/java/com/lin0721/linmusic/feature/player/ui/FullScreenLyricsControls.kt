@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.material3.FilterChip
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -19,7 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -134,7 +135,7 @@ fun FullScreenLyricsToolbar(
 
             MelodiaIconButton(onClick = onSettingsClick) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
+                    imageVector = Icons.Default.Settings,
                     contentDescription = "歌词设置",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp)
@@ -275,6 +276,9 @@ private fun LyricSliderSetting(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullScreenLyricsSettingsSheet(
+    upper: Boolean,
+    passenger: Boolean,
+    onUpperChange: (Boolean) -> Unit,
     fontSize: Int,
     onFontSizeChange: (Int) -> Unit,
     lineSpacing: Int,
@@ -291,32 +295,12 @@ fun FullScreenLyricsSettingsSheet(
     onAdvancedKaraokeEffectChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        sheetMaxWidth = MelodiaSheetWidth,
-        containerColor = MaterialTheme.colorScheme.background,
-        shape = BottomSheetShape,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = MelodiaSpacing.xs)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(DragHandleShape)
-                    .background(Color.White.copy(alpha = 0.3f))
-            )
-        }
-    ) {
-        MelodiaSheetDensity {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 三组滑块 + 对齐/副文本/卡拉OK 选项在车机矮屏上会超高，这里允许整块滚动
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
+    val content: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = MelodiaSpacing.lg)
                 .padding(bottom = MelodiaSpacing.lg)
         ) {
@@ -329,6 +313,12 @@ fun FullScreenLyricsSettingsSheet(
             )
 
             // 字号 / 行间距 / 原词与翻译间距调节（iOS 风格胶囊滑块）
+            Text(if (passenger) "副屏播放行位置" else "主屏播放行位置", fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilterChip(selected = !upper, onClick = { onUpperChange(false) }, label = { Text("居中") })
+                FilterChip(selected = upper, onClick = { onUpperChange(true) }, label = { Text("靠上") })
+            }
+
             LyricSliderSetting(
                 label = "歌词字号大小",
                 valueText = "${fontSize} sp",
@@ -469,6 +459,40 @@ fun FullScreenLyricsSettingsSheet(
             }
         }
     }
+    if (passenger) {
+        androidx.activity.compose.BackHandler(onBack = onDismiss)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
+            .clickable(onClick = onDismiss), contentAlignment = Alignment.CenterEnd) {
+            Column(Modifier.fillMaxHeight().width(430.dp).background(MaterialTheme.colorScheme.background)
+                .pointerInput(Unit) { detectTapGestures { } }) {
+                androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                    Text("完成")
+                }
+                content()
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetMaxWidth = MelodiaSheetWidth,
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = BottomSheetShape,
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = MelodiaSpacing.xs)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(DragHandleShape)
+                        .background(Color.White.copy(alpha = 0.3f))
+                )
+            }
+        ) {
+            MelodiaSheetDensity {
+                content()
+            }
+        }
     }
 }
 
@@ -494,6 +518,7 @@ fun FullScreenControls(
     onToggleSecondaryMode: () -> Unit,
     onShareLyrics: () -> Unit,
     onLyricsSettingsClick: () -> Unit,
+    toolbarInHeader: Boolean,
     modifier: Modifier = Modifier
 ) {
     var isSeeking by remember { mutableStateOf(false) }
@@ -509,19 +534,21 @@ fun FullScreenControls(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = MelodiaSpacing.lg)
-            .padding(bottom = 20.dp)
+            .padding(bottom = if (toolbarInHeader) 8.dp else 20.dp)
     ) {
-        // 1. 顶部插入操作工具栏（翻译/罗马音多态切换、分享、歌词设置）
-        FullScreenLyricsToolbar(
-            secondaryMode = secondaryMode,
-            hasTranslation = hasTranslation,
-            hasRoma = hasRoma,
-            onToggleSecondaryMode = onToggleSecondaryMode,
-            onShareClick = onShareLyrics,
-            onSettingsClick = onLyricsSettingsClick
-        )
+        if (!toolbarInHeader) {
+            // 1. 顶部插入操作工具栏（翻译/罗马音多态切换、分享、歌词设置）
+            FullScreenLyricsToolbar(
+                secondaryMode = secondaryMode,
+                hasTranslation = hasTranslation,
+                hasRoma = hasRoma,
+                onToggleSecondaryMode = onToggleSecondaryMode,
+                onShareClick = onShareLyrics,
+                onSettingsClick = onLyricsSettingsClick
+            )
 
-        Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
+            Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
+        }
 
         // 2. 进度条
         var trackWidthPx by remember { mutableFloatStateOf(0f) }
@@ -719,3 +746,5 @@ fun FullScreenControls(
         }
     }
 }
+
+

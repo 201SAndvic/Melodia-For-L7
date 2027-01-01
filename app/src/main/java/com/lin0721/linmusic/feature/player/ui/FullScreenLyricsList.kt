@@ -73,6 +73,7 @@ fun ColumnScope.FullScreenLyricsList(
     viewportHeightPx: Float,
     onViewportHeightChange: (Float) -> Unit,
     gestureModifier: Modifier,
+    upper: Boolean,
     fontSize: Int = 22,
     alignment: String = "left",
     secondaryMode: String = "translation",
@@ -103,38 +104,26 @@ fun ColumnScope.FullScreenLyricsList(
     SideEffect { windowClock?.content(request) }
     DisposableEffect(windowClock) { onDispose { windowClock?.content(null) } }
 
-    LaunchedEffect(currentIndex, isUserScrolling, viewportHeightPx, secondaryMode, lineSpacing, secondarySpacing) {
-        if (!isUserScrolling && currentIndex in lyrics.indices && viewportHeightPx > 0f) {
-            // 估算值以默认间距（行距 24dp、副文本距 6dp）为基准，按用户设置的差值修正
-            val itemStridePx = with(density) { (66 + lineSpacing - 24).coerceAtLeast(1).dp.toPx() }
-            val linesAboveCentre = (viewportHeightPx / 2 / itemStridePx).toInt()
-
-            if (currentIndex < linesAboveCentre) {
-                lazyListState.springScrollToCentre(
-                    targetIndex = 0,
-                    desiredOffsetPx = 0,
-                    fallbackScrollOffsetPx = 0
-                )
-                return@LaunchedEffect
-            }
-
-            val currentLine = lyrics[currentIndex]
-            val hasSecondary = when (secondaryMode) {
-                "translation" -> currentLine.translation != null
-                "roma" -> currentLine.roma != null
-                else -> false
-            }
-            val itemHeightPx = with(density) {
-                if (hasSecondary) (96 + secondarySpacing - 6).dp.toPx() else 54.dp.toPx()
-            }
-            val desiredOffsetPx = ((viewportHeightPx - itemHeightPx) / 2f).toInt()
-            val centreOffsetPx = -desiredOffsetPx
-            lazyListState.springScrollToCentre(
-                targetIndex = currentIndex,
-                desiredOffsetPx = desiredOffsetPx,
-                fallbackScrollOffsetPx = centreOffsetPx
-            )
+    LaunchedEffect(lyrics, currentIndex, isUserScrolling, viewportHeightPx, upper,
+        secondaryMode, fontSize, lineSpacing, secondarySpacing) {
+        if (isUserScrolling || currentIndex !in lyrics.indices || viewportHeightPx <= 0f) return@LaunchedEffect
+        if (currentIndex == 0) {
+            lazyListState.springScrollToCentre(0, 0, 0)
+            return@LaunchedEffect
         }
+        // Let a spacing, translation or text-size change reach the measured rows.
+        androidx.compose.runtime.withFrameNanos { }
+        val gap = with(density) { lineSpacing.dp.toPx() }
+        // After a seek the target may not have been measured. Bring it into view first.
+        if (lazyListState.layoutInfo.visibleItemsInfo.none { it.index == currentIndex }) {
+            lazyListState.scrollToItem(currentIndex, -(viewportHeightPx / 3).toInt())
+        }
+        val rows = lazyListState.layoutInfo.visibleItemsInfo
+        val height = rows.firstOrNull { it.index == currentIndex }?.size ?: return@LaunchedEffect
+        val previous = rows.firstOrNull { it.index == currentIndex - 1 }?.size ?: height
+        val middle = ((viewportHeightPx - height) / 2f).coerceAtLeast(0f)
+        val offset = if (upper) minOf(previous + gap, viewportHeightPx * 0.28f, middle) else middle
+        lazyListState.springScrollToCentre(currentIndex, offset.toInt(), -offset.toInt())
     }
 
     val centerLineIndex by remember {
@@ -192,7 +181,7 @@ fun ColumnScope.FullScreenLyricsList(
                 verticalArrangement = Arrangement.spacedBy(lineSpacing.coerceAtLeast(0).dp),
                 contentPadding = PaddingValues(
                     top = 0.dp,
-                    bottom = with(density) { (viewportHeightPx / 2f).toDp() }
+                    bottom = with(density) { (viewportHeightPx * if (upper) 1f else 0.5f).toDp() }
                 ),
                 horizontalAlignment = when (alignment) {
                     "center" -> Alignment.CenterHorizontally
@@ -339,8 +328,8 @@ private suspend fun LazyListState.springScrollToCentre(
                     previousValue = this.value
                 }
             }
-            return
         }
+        return
     }
 
     this.animateScrollToItem(index = targetIndex, scrollOffset = fallbackScrollOffsetPx)

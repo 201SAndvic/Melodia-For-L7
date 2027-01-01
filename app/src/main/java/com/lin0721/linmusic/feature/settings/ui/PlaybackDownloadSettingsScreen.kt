@@ -5,6 +5,9 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import java.io.File
+import com.lin0721.linmusic.core.player.OptionalFfmpeg
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +62,9 @@ private fun resolveInitialFolderUri(uriString: String?): Uri {
 @Composable
 fun PlaybackDownloadSettingsView(viewModel: SettingsViewModel) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ffmpegInstalled by remember { mutableStateOf(OptionalFfmpeg.installed(context)) }
+    var ffmpegInstalling by remember { mutableStateOf(false) }
     val autoPlayNext by viewModel.autoPlayNext.collectAsStateWithLifecycle()
     val playWithOtherApps by viewModel.playWithOtherApps.collectAsStateWithLifecycle()
     val audioOffload by viewModel.audioOffload.collectAsStateWithLifecycle()
@@ -105,6 +111,34 @@ fun PlaybackDownloadSettingsView(viewModel: SettingsViewModel) {
                     checked = playWithOtherApps,
                     onCheckedChange = { viewModel.updatePlayWithOtherApps(it) }
                 )
+            }
+        }
+        if (OptionalFfmpeg.supported()) item {
+            SettingsGroupCard("兼容音频格式") {
+                SettingsRow(
+                    title = "FFmpeg 解码组件",
+                    subtitle = when {
+                        ffmpegInstalling -> "正在下载并校验…"
+                        ffmpegInstalled -> "已安装，优先使用系统解码。播放中的歌曲可在重开 Melodia 后重试。"
+                        else -> "系统播不了部分格式时可用。点此下载，约 1 MB。"
+                    }
+                ) {
+                    if (!ffmpegInstalled && !ffmpegInstalling) {
+                        ffmpegInstalling = true
+                        scope.launch {
+                            try {
+                                OptionalFfmpeg.install(context.applicationContext)
+                                ffmpegInstalled = true
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                ToastManager.showToast(e.message ?: "组件安装失败，请重试")
+                            } finally {
+                                ffmpegInstalling = false
+                            }
+                        }
+                    }
+                }
             }
         }
         item {

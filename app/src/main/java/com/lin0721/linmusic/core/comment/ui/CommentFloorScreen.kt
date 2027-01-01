@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.comment.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +65,10 @@ fun CommentFloorScreen(
     onUserClick: (Long) -> Unit
 ) {
     var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
+    val blockedUsers = CommentFilters.current().users
+    LaunchedEffect(blockedUsers) {
+        if (replyTarget?.user?.userId?.toString() in blockedUsers.keys) replyTarget = null
+    }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     Column(
@@ -116,15 +121,26 @@ fun CommentFloorScreen(
                 }
             }
             is CommentFloorState.Success -> {
+                val blocked = blockedUsers
+                val owner = remember(floorState.ownerComment, blocked) {
+                    visibleComments(listOf(floorState.ownerComment), blocked.keys).firstOrNull()
+                }
+                if (owner == null) {
+                    LaunchedEffect(Unit) { onBack() }
+                    return@Column
+                }
+                val replies = remember(floorState.replies, blocked) {
+                    visibleComments(floorState.replies, blocked.keys)
+                }
                 val listState = rememberLazyListState()
-                val shouldLoadMore by remember(listState) {
+                val shouldLoadMore by remember(listState, replies.size) {
                     derivedStateOf {
                         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                         // 1 条楼首评论 + 回复条数
-                        lastVisible >= floorState.replies.size - 2
+                        lastVisible >= replies.size - 2
                     }
                 }
-                LaunchedEffect(shouldLoadMore, floorState.hasMore, floorState.isLoadingMore) {
+                LaunchedEffect(shouldLoadMore, floorState.hasMore, replies.size) {
                     if (shouldLoadMore && floorState.hasMore && !floorState.isLoadingMore) {
                         onLoadMore()
                     }
@@ -139,7 +155,7 @@ fun CommentFloorScreen(
                 ) {
                     item {
                         CommentRowItem(
-                            comment = floorState.ownerComment,
+                            comment = owner,
                             onLikeClick = { onLikeClick(floorState.ownerComment) },
                             onUserClick = onUserClick,
                             onReplyClick = {
@@ -160,13 +176,13 @@ fun CommentFloorScreen(
                             color = Color.White.copy(alpha = 0.08f)
                         )
                         Text(
-                            text = "全部回复 · ${floorState.replies.size}",
+                            text = "全部回复 · ${replies.size}",
                             color = TextGray,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
                         )
                     }
-                    items(floorState.replies, key = { it.commentId }) { reply ->
+                    items(replies, key = { it.commentId }) { reply ->
                         CommentRowItem(
                             comment = reply,
                             onLikeClick = { onLikeClick(reply) },
@@ -202,7 +218,7 @@ fun CommentFloorScreen(
                                         text = "加载更多",
                                         color = NeteaseRed,
                                         fontSize = 13.sp,
-                                        modifier = Modifier.padding(8.dp)
+                                        modifier = Modifier.clickable(onClick = onLoadMore).padding(8.dp)
                                     )
                                 }
                             }

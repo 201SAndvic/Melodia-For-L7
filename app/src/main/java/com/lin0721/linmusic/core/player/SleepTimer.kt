@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.player
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -11,6 +12,7 @@ import kotlinx.coroutines.launch
 // 定时停止播放：按秒倒计时，归零时回调停止
 class SleepTimer(
     private val scope: CoroutineScope,
+    private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime,
     private val onFinish: () -> Unit
 ) {
 
@@ -26,18 +28,16 @@ class SleepTimer(
             return
         }
         _remaining.value = minutes * 60 * 1000L
+        val deadline = elapsedRealtimeMs() + _remaining.value
         job = scope.launch {
-            while (_remaining.value > 0L) {
-                delay(1000L)
-                val currentVal = _remaining.value
-                val nextVal = currentVal - 1000L
-                if (nextVal <= 0L) {
-                    _remaining.value = 0L
+            while (true) {
+                val remainingMs = (deadline - elapsedRealtimeMs()).coerceAtLeast(0L)
+                _remaining.value = remainingMs
+                if (remainingMs == 0L) {
                     onFinish()
                     break
-                } else {
-                    _remaining.value = nextVal
                 }
+                delay(minOf(1000L, remainingMs))
             }
         }
     }

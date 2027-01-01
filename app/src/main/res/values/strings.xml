@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Melodia</string>
+    <string name="app_name">Melodia For L7</string>
 
     <string name="app_error_network">网络连接失败，请检查网络后重试</string>
     <string name="app_error_risk_control">网络繁忙，请稍后重试</string>

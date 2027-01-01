@@ -40,9 +40,10 @@ fun LyricCardColorSettingsScreen(onBack: () -> Unit) {
         scope.launch { preferences.saveLyricCardColorField(target, field, value) }
     }
     fun preset(value: LyricCardColorSettings) {
-        draft = value
+        val next = value.copy(showTranslation = draft.showTranslation)
+        draft = next
         val target = passenger
-        scope.launch { preferences.saveLyricCardColorPreset(target, value) }
+        scope.launch { preferences.saveLyricCardColorPreset(target, next) }
     }
     @Composable
     fun ValueSlider(field: LyricCardColorField, title: String, description: String, value: Int,
@@ -98,6 +99,9 @@ fun LyricCardColorSettingsScreen(onBack: () -> Unit) {
             }
             item {
                 SettingsGroupCard("${if (passenger) "副驾" else "主驾"}卡片配色") {
+                    SettingsSwitchRow("歌词卡片显示翻译", "只影响本屏播放页的歌词卡片", draft.showTranslation) {
+                        update(LyricCardColorField.SHOW_TRANSLATION, if (it) 1 else 0)
+                    }
                     SettingsSwitchRow("启用背景封面取色", "关闭后背景固定深灰；文字取色由下方独立开关控制，背景参数保留", draft.enabled) {
                         update(LyricCardColorField.ENABLED, if (it) 1 else 0)
                     }

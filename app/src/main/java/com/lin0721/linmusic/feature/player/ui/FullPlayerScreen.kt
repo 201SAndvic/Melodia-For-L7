@@ -1,6 +1,10 @@
 package com.lin0721.linmusic.feature.player.ui
 
 import android.content.Intent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Timer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -89,6 +93,7 @@ fun FullPlayerScreen(
     val playContext by viewModel.playerManager.playContext.collectAsStateWithLifecycle()
     val sleepTimerRemaining by viewModel.sleepTimerRemaining.collectAsStateWithLifecycle()
     val commentsState by viewModel.commentsState.collectAsStateWithLifecycle()
+    val actualAudioFormat by viewModel.playerManager.actualAudioFormat.collectAsStateWithLifecycle()
     val activeQuality by viewModel.activeQuality.collectAsStateWithLifecycle()
     val collectState by viewModel.collectState.collectAsStateWithLifecycle()
     val playMode by viewModel.playerManager.playMode.collectAsStateWithLifecycle()
@@ -97,6 +102,8 @@ fun FullPlayerScreen(
     val currentQueueItem by viewModel.playerManager.currentQueueItem.collectAsStateWithLifecycle()
     val previousQueueItem by viewModel.playerManager.previousQueueItem.collectAsStateWithLifecycle()
     val nextQueueItem by viewModel.playerManager.nextQueueItem.collectAsStateWithLifecycle()
+    var inlineQueue by remember { mutableStateOf(false) }
+    BackHandler(enabled = inlineQueue && isPlayerOpen) { inlineQueue = false }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showMoreOptionsSheet by remember { mutableStateOf(false) }
     // 播放页信息卡片顺序/显隐编辑弹窗
@@ -107,9 +114,12 @@ fun FullPlayerScreen(
     val effectiveCardLayout = remember(optimizations, cardLayout) { optimizations.filterCards(cardLayout) }
     var showTimerSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
-    var showCommentFloor by remember { mutableStateOf(false) }
+    LaunchedEffect(showCommentsSheet, currentTrack.mediaId) {
+        if (showCommentsSheet) viewModel.ensureComments(currentTrack.mediaId)
+    }
     val composerState by viewModel.composerState.collectAsStateWithLifecycle()
     val floorState by viewModel.floorState.collectAsStateWithLifecycle()
+    val showCommentFloor = floorState !is CommentFloorState.Idle
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     var collectSongId by remember { mutableStateOf<Long?>(null) }
     var showOutputDeviceSheet by remember { mutableStateOf(false) }
@@ -143,7 +153,7 @@ fun FullPlayerScreen(
     }
 
     BackHandler(enabled = showCommentFloor) {
-        showCommentFloor = false
+        viewModel.closeCommentFloor()
     }
 
     BackHandler(enabled = showOutputDeviceSheet) {
@@ -170,7 +180,7 @@ fun FullPlayerScreen(
     val artist = currentTrack.mediaMetadata.artist?.toString() ?: ""
     val rawCoverUrl = currentTrack.mediaMetadata.artworkUri?.toString()
         ?.replace("?param=300y300", "").orEmpty()
-    val fallbackCoverUrl = currentQueueItem?.let {
+    val fallbackCoverUrl = currentQueueItem?.takeIf { it.songId.toString() == currentTrack.mediaId }?.let {
         rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri).replace("?param=300y300", "")
     }.orEmpty()
     val coverUrl = rawCoverUrl.ifBlank { fallbackCoverUrl }
@@ -187,21 +197,6 @@ fun FullPlayerScreen(
     }
     val nextCoverUrl = nextQueueItem?.let {
         rememberQueueItemCoverUrl(it.coverUrl, it.songId, it.localUri).replace("?param=300y300", "")
-    }
-
-    // 歌名/歌手要跟封面一起冻结：队列已经先切过去、currentTrack 还没跟上时，
-    // 直接用实时值会让封面下方的文字在滑动/切歌过程中先于封面硬跳
-    val previousKeyStr = previousQueueItem?.songId?.toString()
-    val nextKeyStr = nextQueueItem?.songId?.toString()
-    var displayedTitle by remember { mutableStateOf(title) }
-    var displayedArtist by remember { mutableStateOf(artist) }
-    if ((previousKeyStr != null && previousKeyStr == currentTrack.mediaId) ||
-        (nextKeyStr != null && nextKeyStr == currentTrack.mediaId)
-    ) {
-        // 队列已经先切过去，曲目数据还没跟上，先保留原文字，等 currentTrack 落地后再刷新
-    } else {
-        displayedTitle = title
-        displayedArtist = artist
     }
 
     fun shareCurrentSong() {
@@ -346,8 +341,8 @@ fun FullPlayerScreen(
                     currentKey = currentTrack.mediaId,
                     previousKey = previousQueueItem?.songId?.toString(),
                     nextKey = nextQueueItem?.songId?.toString(),
-                    title = displayedTitle,
-                    artist = displayedArtist,
+                    title = title,
+                    artist = artist,
                     playContext = playContext,
                     currentLyricIndex = currentLyricIndex,
                     isPlaying = isPlaying,
@@ -414,7 +409,7 @@ fun FullPlayerScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FullPlayerCoverArt(
                             coverUrl = coverUrl,
-                            title = displayedTitle,
+                            title = title,
                             playContext = playContext,
                             onClose = onClose,
                             onPaletteExtracted = onPaletteExtracted,
@@ -431,8 +426,8 @@ fun FullPlayerScreen(
                             paletteCacheKey = paletteCacheKey
                         )
                         SongInfo(
-                            title = displayedTitle,
-                            artist = displayedArtist,
+                            title = title,
+                            artist = artist,
                             isLiked = songDetailState.isLiked,
                             onToggleLike = viewModel::toggleLike,
                             onArtistClick = onArtistInfoClick
@@ -460,21 +455,45 @@ fun FullPlayerScreen(
                         onDisableRoaming = { viewModel.playerManager.disableRoaming() },
                         onDisableIntelligence = { viewModel.playerManager.disableIntelligence() },
                         onOutputDeviceClick = { showOutputDeviceSheet = true },
-                        onQueueClick = { showQueueSheet = true },
+                        onQueueClick = { inlineQueue = !inlineQueue },
                         onShareClick = { shareCurrentSong() },
                         connectedDevice = connectedDevice,
                         compact = true
                     )
                 }
 
-                // 右栏只展示信息卡片，播放控件与封面同列放在左栏。
+                // 左栏保留播放控件，右栏在队列与信息卡片间切换。
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                     contentAlignment = Alignment.TopStart
                 ) {
-                    LazyColumn(
+                    if (inlineQueue) {
+                        Box(Modifier.fillMaxSize().padding(top = statusBarTop, bottom = 8.dp).navigationBarsPadding()) {
+                            PlayQueueSheet(
+                                inlinePane = true,
+                                queue = queue,
+                                currentIndex = currentQueueIndex,
+                                playMode = playMode,
+                                playContext = playContext,
+                                isPlaying = isPlaying,
+                                sleepTimerRemaining = sleepTimerRemaining,
+                                onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
+                                onRemoveAtIndex = viewModel.playerManager::removeFromQueue,
+                                onMoveItem = { from, to -> viewModel.playerManager.moveInQueue(from, to) },
+                                onToggleShuffle = viewModel.playerManager::toggleShuffle,
+                                onClearQueue = {
+                                    inlineQueue = false
+                                    viewModel.clearQueue()
+                                },
+                                onDisableRoaming = { viewModel.playerManager.disableRoaming() },
+                                onDisableIntelligence = { viewModel.playerManager.disableIntelligence() },
+                                onShowTimerClick = { showTimerSheet = true },
+                                onDismiss = { inlineQueue = false }
+                            )
+                        }
+                    } else LazyColumn(
                         state = listState,
                         // 从分栏边界开始；左侧控件行自带 8dp 右内距，正好匹配它距屏幕左侧的 8dp。
                         modifier = Modifier.fillMaxSize(),
@@ -508,7 +527,7 @@ fun FullPlayerScreen(
             onClose = onClose,
             title = title,
             artist = artist,
-            showTitle = scrollMetrics.showTitleInBar,
+            showTitle = !useTwoPane && scrollMetrics.showTitleInBar,
             isPlaying = isPlaying,
             onTogglePlay = onTogglePlay,
             isLiked = songDetailState.isLiked,
@@ -538,6 +557,17 @@ fun FullPlayerScreen(
         }
         CompositionLocalProvider(LocalPlayerWindowClock provides windowClock) {
             FullPlayerLyricsOverlay(
+                headerActions = {
+                    IconButton(onClick = viewModel::toggleLike) {
+                        Icon(if (songDetailState.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            if (songDetailState.isLiked) "取消喜欢" else "喜欢",
+                            tint = if (songDetailState.isLiked) MaterialTheme.colorScheme.primary else Color.White)
+                    }
+                    IconButton(onClick = { showTimerSheet = true }) {
+                        Icon(Icons.Default.Timer, "定时关闭",
+                            tint = if (sleepTimerRemaining > 0L) MaterialTheme.colorScheme.primary else Color.White)
+                    }
+                },
                 visible = isLyricsFullScreen,
                 windowVisible = windowVisible,
                 songState = songDetailState,
@@ -562,6 +592,7 @@ fun FullPlayerScreen(
         }
 
         FullPlayerSheets(
+            onCommentsClick = { showCommentsSheet = true },
             songState = songDetailState,
             showQueueSheet = showQueueSheet,
             showMoreOptionsSheet = showMoreOptionsSheet,
@@ -579,8 +610,9 @@ fun FullPlayerScreen(
             coverUrl = coverUrl,
             sleepTimerRemaining = sleepTimerRemaining,
             activeQuality = activeQuality,
+            actualAudioFormat = actualAudioFormat,
             onPlayAtIndex = { viewModel.playerManager.playAtIndex(it) },
-            onRemoveAtIndex = { viewModel.playerManager.removeFromQueue(it) },
+            onRemoveAtIndex = viewModel.playerManager::removeFromQueue,
             onMoveQueueItem = { from, to -> viewModel.playerManager.moveInQueue(from, to) },
             onToggleShuffle = viewModel.playerManager::toggleShuffle,
             onClearQueue = {
@@ -656,33 +688,34 @@ fun FullPlayerScreen(
             enter = slideInVertically(tween(ScreenSlideDurationMs)) { it } + fadeIn(tween(ScreenSlideDurationMs)),
             exit = slideOutVertically(tween(ScreenSlideDurationMs)) { it } + fadeOut(tween(ScreenSlideDurationMs))
         ) {
-            CommentFullScreen(
-                commentsState = commentsState,
-                currentUserId = userProfile?.uid,
-                composerState = composerState,
-                onBack = { showCommentsSheet = false },
-                onSortChange = viewModel::changeCommentSort,
-                onLikeComment = viewModel::likeComment,
-                onUserClick = { uid ->
-                    showCommentsSheet = false
-                    onNavigateToProfile(uid)
-                },
-                onExpandFloor = { comment ->
-                    showCommentFloor = true
-                    viewModel.openCommentFloor(comment)
-                },
-                onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
-                onSubmitComment = { content, target ->
-                    if (target != null) {
-                        viewModel.submitCommentReply(target.commentId, content)
-                    } else {
-                        viewModel.submitComment(content)
-                    }
-                },
-                onRequireLogin = { ToastManager.showToast("请先登录账号") },
-                onLoadMore = viewModel::loadMoreComments,
-                onRetry = { viewModel.retryComments() }
-            )
+            key(currentTrack.mediaId) {
+                CommentFullScreen(
+                    commentsState = commentsState,
+                    currentUserId = userProfile?.uid,
+                    composerState = composerState,
+                    onBack = { showCommentsSheet = false },
+                    onSortChange = viewModel::changeCommentSort,
+                    onLikeComment = viewModel::likeComment,
+                    onUserClick = { uid ->
+                        showCommentsSheet = false
+                        onNavigateToProfile(uid)
+                    },
+                    onExpandFloor = { comment ->
+                        viewModel.openCommentFloor(comment)
+                    },
+                    onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
+                    onSubmitComment = { content, target ->
+                        if (target != null) {
+                            viewModel.submitCommentReply(target.commentId, content)
+                        } else {
+                            viewModel.submitComment(content)
+                        }
+                    },
+                    onRequireLogin = { ToastManager.showToast("请先登录账号") },
+                    onLoadMore = viewModel::loadMoreComments,
+                    onRetry = { viewModel.retryComments() }
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -694,7 +727,7 @@ fun FullPlayerScreen(
                 floorState = floorState,
                 currentUserId = userProfile?.uid,
                 composerState = composerState,
-                onBack = { showCommentFloor = false },
+                onBack = { viewModel.closeCommentFloor() },
                 onLoadMore = viewModel::loadMoreCommentFloor,
                 onSubmitReply = { parentCommentId, content ->
                     viewModel.submitCommentReply(parentCommentId, content)
@@ -702,7 +735,7 @@ fun FullPlayerScreen(
                 onRequireLogin = { ToastManager.showToast("请先登录账号") },
                 onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
                 onLikeClick = { comment -> viewModel.likeComment(comment) },
-                onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
+                onRetry = viewModel::retryCommentFloor,
                 onUserClick = onNavigateToProfile
             )
         }

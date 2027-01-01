@@ -167,7 +167,7 @@ fun LyricsSettingsView(viewModel: SettingsViewModel) {
                                         }
                                     }
                                 }
-
+            
                 }
             }
         }
@@ -236,7 +236,7 @@ fun LyricsSettingsView(viewModel: SettingsViewModel) {
                                         }
                                     }
                                 }
-
+            
                 }
             }
         }

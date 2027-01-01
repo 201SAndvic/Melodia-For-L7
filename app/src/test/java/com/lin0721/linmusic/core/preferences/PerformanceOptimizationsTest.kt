@@ -6,8 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PerformanceOptimizationsTest {
-    @Test fun newInstallHasNoOptimizationsEnabled() {
-        assertTrue(mutablePreferencesOf().readPerformanceOptimizations().enabledOptions.isEmpty())
+    @Test fun newInstallSuspendsCoveredPlayerDrawing() {
+        assertEquals(setOf(PerformanceOptimization.SUSPEND_COVERED_PLAYER), mutablePreferencesOf().readPerformanceOptimizations().enabledOptions)
     }
 
     @Test fun oldEnabledModeMigratesAllOptionsWithoutChangingUntouchedOnes() {
@@ -25,7 +25,7 @@ class PerformanceOptimizationsTest {
     @Test fun oldDisabledModeDoesNotEnableOtherOptionsWhenOneIsEnabled() {
         val prefs = mutablePreferencesOf(booleanPreferencesKey("low_resource_mode") to false)
         prefs.writePerformanceOptimization(PerformanceOptimization.SLOW_PROGRESS, true)
-        assertEquals(setOf(PerformanceOptimization.SLOW_PROGRESS), prefs.readPerformanceOptimizations().enabledOptions)
+        assertEquals(setOf(PerformanceOptimization.SLOW_PROGRESS, PerformanceOptimization.SUSPEND_COVERED_PLAYER), prefs.readPerformanceOptimizations().enabledOptions)
     }
 
     @Test fun explicitFalseOverridesOldTrueAndUnrelatedSettingsSurviveSaving() {

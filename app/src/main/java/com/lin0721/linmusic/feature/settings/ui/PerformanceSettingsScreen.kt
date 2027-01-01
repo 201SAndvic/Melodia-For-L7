@@ -59,7 +59,7 @@ fun PerformanceSettingsScreen(onBack: () -> Unit) {
                     OptimizationRow(PerformanceOptimization.STATIC_LYRIC_SCALE, "关闭歌词缩放动画", "歌词保持固定大小；不影响字号与行间距设置")
                     OptimizationRow(PerformanceOptimization.SLOW_PROGRESS, "降低进度刷新频率", "歌词位置采样改为 200ms，普通进度显示减少刷新；不改音频播放速度")
                     OptimizationRow(PerformanceOptimization.SUSPEND_COVERED_PLAYER, "暂停隐藏播放页绘制", "全屏歌词打开时，不绘制其后方被遮挡的播放页；返回时恢复")
-                    OptimizationRow(PerformanceOptimization.SIMPLE_DECORATIONS, "减少装饰动画", "停止播放条点状动画并简化歌词背景效果；封面取色保持不变")
+                    OptimizationRow(PerformanceOptimization.SIMPLE_DECORATIONS, "减少装饰动画", "暂停歌单音柱和播放条点状动画，简化歌词背景效果")
                     OptimizationRow(PerformanceOptimization.DISABLE_COVER_GESTURE_ANIMATION, "关闭封面双屏手势动效", "取消开启/关闭副屏时的短暂封面位移；手势和状态提示仍有效")
                 }
             }

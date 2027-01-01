@@ -22,6 +22,8 @@ import androidx.media3.common.FlagSet
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
@@ -42,7 +44,9 @@ import com.lin0721.linmusic.core.player.external.ExternalLyricCoordinator
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.songlike.SongLikeRepository
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -75,6 +79,7 @@ class MelodiaPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var sessionActivityPendingIntent: PendingIntent? = null
     private var currentCoverBitmap: Bitmap? = null
+    private var coverLoadJob: Job? = null
     private var lyricInfoPlatformController: android.media.session.MediaController? = null
     private val lyricInfoPlatformCallback = object : android.media.session.MediaController.Callback() {
         override fun onMetadataChanged(metadata: android.media.MediaMetadata?) {
@@ -107,24 +112,27 @@ class MelodiaPlaybackService : MediaSessionService() {
     }
 
     private fun loadCoverBitmap(coverUri: android.net.Uri?) {
-        if (coverUri == null) {
-            currentCoverBitmap = null
-            return
-        }
-        serviceScope.launch(Dispatchers.IO) {
+        coverLoadJob?.cancel()
+        currentCoverBitmap = null
+        updateMediaSessionButtons()
+        if (coverUri == null) return
+        coverLoadJob = serviceScope.launch {
             try {
                 val request = ImageRequest.Builder(this@MelodiaPlaybackService)
                     .data(coverUri)
+                    // Only the notification large icon uses this software bitmap.
+                    .size(320, 320)
+                    .scale(coil.size.Scale.FIT)
                     .allowHardware(false)
                     .build()
-                val result = Coil.imageLoader(this@MelodiaPlaybackService).execute(request)
-                val drawable = result.drawable
-                if (drawable is BitmapDrawable) {
-                    currentCoverBitmap = drawable.bitmap
-                    withContext(Dispatchers.Main) {
-                        updateMediaSessionButtons()
-                    }
+                val result = withContext(Dispatchers.IO) {
+                    Coil.imageLoader(this@MelodiaPlaybackService).execute(request)
                 }
+                val drawable = result.drawable as? BitmapDrawable ?: return@launch
+                currentCoverBitmap = drawable.bitmap
+                updateMediaSessionButtons()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.w(TAG, "加载通知栏封面失败", e)
             }
@@ -183,7 +191,20 @@ class MelodiaPlaybackService : MediaSessionService() {
             }
         }
 
-        val localExoPlayer = ExoPlayer.Builder(this)
+        // Local offload can sleep through the default low-water mark and underrun.
+        val localLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMsForLocalPlayback(
+                DefaultLoadControl.DEFAULT_MAX_BUFFER_FOR_LOCAL_PLAYBACK_MS,
+                DefaultLoadControl.DEFAULT_MAX_BUFFER_FOR_LOCAL_PLAYBACK_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_FOR_LOCAL_PLAYBACK_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_FOR_LOCAL_PLAYBACK_MS
+            )
+            .build()
+        OptionalFfmpeg.configure(this)
+        val renderers = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val localExoPlayer = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(localLoadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dynamicDataSourceFactory))
             .build()
         this.exoPlayer = localExoPlayer
@@ -241,7 +262,7 @@ class MelodiaPlaybackService : MediaSessionService() {
 
             override fun getMediaMetadata(): androidx.media3.common.MediaMetadata {
                 val base = super.getMediaMetadata()
-                return externalLyricCoordinator.applyToMediaMetadata(base.buildUpon(), base)
+                return externalLyricCoordinator.applyToMediaMetadata(base.buildUpon(), base, currentMediaItem?.mediaId)
             }
 
             override fun seekToNext() {

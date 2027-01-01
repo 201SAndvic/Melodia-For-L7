@@ -22,6 +22,36 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentsSectionControllerTest {
 
+    @Test fun aiLabelsAndBlockedAccountsAreFilteredWithoutHidingNamesakes() {
+        val human = CommentItem(1, CommentUser(11, "小宝"), "正常评论")
+        val ai = human.copy(commentId = 2, aiCommentLabel = "评论由AI生成")
+        val banned = CommentUser(12, "小宝")
+        val quote = com.lin0721.linmusic.core.model.BeRepliedComment(banned, "隐藏")
+        val visible = com.lin0721.linmusic.core.comment.ui.visibleComments(
+            listOf(ai, human.copy(beReplied = listOf(quote)), CommentItem(3, banned)), setOf("12")
+        )
+        assertEquals(1L, visible.single().commentId)
+        assertTrue(visible.single().beReplied.isNullOrEmpty())
+    }
+
+    @Test fun retryFailedFloorThenSwitchSongs() = runTest {
+        val fake = FakeCommentRepository()
+        val controller = newController(fake, this)
+        controller.load("R_SO_4_1")
+        fake.floorResult = Result.failure(AppError.NetworkError)
+        controller.openFloor(CommentItem(42))
+        advanceUntilIdle()
+        assertTrue(controller.floorState.value is CommentFloorState.Error)
+        fake.floorResult = Result.success(FloorCommentsData())
+        controller.retryFloor()
+        advanceUntilIdle()
+        assertEquals(42L, (controller.floorState.value as CommentFloorState.Success).ownerComment.commentId)
+        controller.pauseLoadingFor("R_SO_4_2")
+        controller.retryFloor()
+        advanceUntilIdle()
+        assertEquals(CommentFloorState.Idle, controller.floorState.value)
+    }
+
     private val fakeResourceProvider = object : ResourceProvider() {
         override fun getString(resId: Int): String = "error"
     }

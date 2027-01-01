@@ -15,6 +15,19 @@ class LyricInfoOutputPolicyTest {
     private fun payload(input: List<LyricLine> = lines, language: String = "日语", settings: LyricInfoOutputSettings = options) =
         LyricInfoOutputPolicy.build("Song", "Artist", "123", "Album", input, language, settings)
 
+    @Test fun staffLinesAreRemovedWithoutDelayingTheFirstSungLine() {
+        val input = listOf("作曲人：甲", "编 曲 / 乙", "作詞・作曲：丙", "Arranged by: D")
+            .map { LyricLine(0, text = it) } + LyricLine(350, text = "第一句")
+        val json = JSONObject(payload(input))
+        listOf("lyric", "translationLyric", "rawLyric").forEach { key ->
+            val lrc = json.getString(key)
+            assertFalse(lrc.contains("甲") || lrc.contains("乙") || lrc.contains("丙") || lrc.contains("D"))
+            assertTrue(lrc.contains("[00:00.000]") && lrc.contains("[00:00.350]"))
+        }
+        val instant = payload(listOf(LyricLine(0, text = "从零开始")), settings = options.copy(format = LyricInfoFormat.HUD_LRC))
+        assertEquals("[00:00.000]从零开始\n", instant)
+    }
+
     @Test fun chineseAndEnglishUseOriginalButOtherLanguagesTranslate() {
         listOf("中文", "国语", "粤语", "闽南语", "English", "en").forEach { assertEquals(it, "Original", select(it).single().text) }
         listOf("日语", "德语", "俄语", "韩语", "法语", "西班牙语", "意大利语", "阿拉伯语").forEach { assertEquals(it, "中文译文", select(it).single().text) }
@@ -57,12 +70,12 @@ class LyricInfoOutputPolicyTest {
         assertEquals(json.getString("lyric"), json.getString("translationLyric"))
         assertFalse(json.getString("lyric").contains("Original"))
         assertFalse(json.getString("rawLyric").contains("Original"))
-        assertEquals("中文译文", LyricParser.parseLrc(json.getString("lyric")).single().text)
+        assertEquals(listOf(LyricInfoOutputPolicy.HUD_BLANK, "中文译文"), LyricParser.parseLrc(json.getString("lyric")).map { it.text })
         assertFalse(json.getString("lyric").contains("\"}"))
     }
     @Test fun hudOutputIsOnlyLrcWithNoJsonOrSongMetadataAndPreservesLegitimateQuotes() {
         val output = payload(settings = options.copy(format = LyricInfoFormat.HUD_LRC))
-        assertEquals("[00:01.200]中文译文\n", output)
+        assertEquals("[00:00.000]\u2800\n[00:01.200]中文译文\n", output)
         assertFalse(output.contains("songName"))
         assertFalse(output.contains("\"}"))
         val quote = payload(listOf(LyricLine(1000, text = "He said \"hello\"")), settings = options.copy(format = LyricInfoFormat.HUD_LRC))

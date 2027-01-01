@@ -281,6 +281,7 @@ private fun MelodiaAppContent(
                 .background(BackgroundDark)
         ) {
             CompositionLocalProvider(
+                com.lin0721.linmusic.core.comment.ui.LocalCommentProfile provides { uid -> navigation.openProfile(uid) },
                 LocalBottomOverlayInset provides bottomOverlayHeight,
                 LocalGlobalOverlayOpen provides (playerSheet.isOpen || sidebar.isOpen || showCreateSheet)
             ) {

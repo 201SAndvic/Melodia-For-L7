@@ -76,7 +76,7 @@ class LyricInfoBuilderTest {
         assertEquals("歌手", root.getString("artist"))
         assertEquals("123456", root.getString("songId"))
         assertEquals("专辑名称", root.getString("album"))
-        assertEquals("com.lin0721.linmusic", root.getString("source"))
+        assertEquals(com.lin0721.linmusic.BuildConfig.APPLICATION_ID, root.getString("source"))
         assertFalse(root.getBoolean("noLyric"))
 
         val lyric = root.getString("lyric")

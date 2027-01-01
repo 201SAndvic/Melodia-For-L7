@@ -2,6 +2,8 @@ package com.lin0721.linmusic.feature.home.data
 
 import com.lin0721.linmusic.core.contentfilter.ContentFilter
 import com.lin0721.linmusic.core.network.apiFlow
+import com.lin0721.linmusic.core.network.WeakNetworkCache
+import kotlinx.coroutines.flow.map
 import com.lin0721.linmusic.feature.home.domain.HomeBlockPage
 import com.lin0721.linmusic.feature.home.domain.ToplistInfo
 import com.lin0721.linmusic.feature.home.domain.toHomeBlockPage
@@ -9,24 +11,35 @@ import kotlinx.coroutines.flow.Flow
 
 class HomeRepositoryImpl(
     private val apiService: HomeApi,
-    private val contentFilter: ContentFilter
+    private val contentFilter: ContentFilter,
+    private val cache: WeakNetworkCache
 ) : HomeRepository {
 
-    override fun getHomeBlockPage(refresh: Boolean, cursor: String): Flow<Result<HomeBlockPage>> = apiFlow(
+    override fun getHomeBlockPage(refresh: Boolean, cursor: String): Flow<Result<HomeBlockPage>> =
+        if (cursor.isEmpty()) cache.cached("home:first") { requestHomeBlockPage(refresh, cursor) }
+        else requestHomeBlockPage(refresh, cursor)
+
+    private fun requestHomeBlockPage(refresh: Boolean, cursor: String): Flow<Result<HomeBlockPage>> = apiFlow(
         request = { apiService.getHomeBlockPage(HomeBlockPageRequest(refresh = refresh, cursor = cursor)) },
         isSuccess = { it.isSuccess && it.data != null },
         code = { it.code },
         transform = { it.data!!.toHomeBlockPage() }
     )
 
-    override fun getPersonalizedPlaylists(): Flow<Result<PersonalizedData>> = apiFlow(
+    override fun getPersonalizedPlaylists(): Flow<Result<PersonalizedData>> =
+        cache.cached("home:personalized") { requestPersonalizedPlaylists() }
+
+    private fun requestPersonalizedPlaylists(): Flow<Result<PersonalizedData>> = apiFlow(
         request = { apiService.getPersonalizedPlaylists() },
         isSuccess = { it.isSuccess },
         code = { it.code },
         transform = { PersonalizedData(playlists = it.result) }
     )
 
-    override fun getToplistDetail(): Flow<Result<List<ToplistInfo>>> = apiFlow(
+    override fun getToplistDetail(): Flow<Result<List<ToplistInfo>>> =
+        cache.cached("home:charts") { requestToplistDetail() }
+
+    private fun requestToplistDetail(): Flow<Result<List<ToplistInfo>>> = apiFlow(
         request = { apiService.getToplistDetail() },
         isSuccess = { it.code == 200 },
         code = { it.code },
@@ -46,11 +59,16 @@ class HomeRepositoryImpl(
         }
     )
 
-    override fun getDailyRecommendSongs(): Flow<Result<List<DailySong>>> = apiFlow(
+    override fun getDailyRecommendSongs(): Flow<Result<List<DailySong>>> =
+        cache.cached("home:daily") { requestDailyRecommendSongs() }.map { result ->
+            result.map { songs -> contentFilter.filterBlockedArtists(songs) { song -> song.ar.map { it.id } } }
+        }
+
+    private fun requestDailyRecommendSongs(): Flow<Result<List<DailySong>>> = apiFlow(
         request = { apiService.getDailyRecommendSongs() },
         isSuccess = { it.isSuccess && it.data != null },
         code = { it.code },
-        transform = { contentFilter.filterBlockedArtists(it.data!!.dailySongs) { song -> song.ar.map { a -> a.id } } }
+        transform = { it.data!!.dailySongs }
     )
 
     override fun getHistoryRecommendDates(): Flow<Result<List<String>>> = apiFlow(

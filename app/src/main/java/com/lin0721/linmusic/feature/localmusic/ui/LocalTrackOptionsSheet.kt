@@ -141,7 +141,7 @@ fun LocalTrackOptionsSheet(
                         runThenHide(onDeleteClick)
                     }
                 }
-
+    
         }
     }
 }

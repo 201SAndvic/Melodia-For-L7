@@ -1,0 +1,4 @@
+Lcom/lin0721/linmusic/MelodiaApplication;
+Lcom/lin0721/linmusic/MainActivity;
+HSPLcom/lin0721/linmusic/MelodiaApplication;->onCreate()V
+HSPLcom/lin0721/linmusic/MainActivity;->onCreate(Landroid/os/Bundle;)V

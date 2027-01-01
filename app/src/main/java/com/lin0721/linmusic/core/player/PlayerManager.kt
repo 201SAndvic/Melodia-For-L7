@@ -5,10 +5,11 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Tracks
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import java.util.Collections
 import com.lin0721.linmusic.core.download.DownloadPreferences
 import com.lin0721.linmusic.core.download.DownloadTrackInfo
 import com.lin0721.linmusic.core.download.SongDownloadManager
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -75,6 +77,9 @@ class PlayerManager(
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
     // 播放意图：点了播放就立即置真，不等音频真正流出。弱网缓冲期间 isPlaying 还是 false，
+    private val _actualAudioFormat = MutableStateFlow<String?>(null)
+    val actualAudioFormat = _actualAudioFormat.asStateFlow()
+
     private val _playWhenReady = MutableStateFlow(false)
     val playWhenReady: StateFlow<Boolean> = _playWhenReady.asStateFlow()
 
@@ -133,6 +138,7 @@ class PlayerManager(
 
     // 滑动切歌手势撤销窗口：记录最近一次 fetchUrlAndPlay 之前的队列位置，playItem 真正调用前有效
     private var pendingSkipFromIndex: Int? = null
+    private var resumeOnSkipCancel = false
 
     // 断点续播暂存位置，用于在底层触发切歌转场时防止进度被重置为 0
     private var pendingStartPosition: Long = 0L
@@ -144,7 +150,9 @@ class PlayerManager(
     private var prefetchedNextUrl: PrefetchedUrl? = null
     private var prefetchTriggeredForSongId: Long = -1L
 
-    private val streamCacheTriggeredSongIds = Collections.synchronizedSet(mutableSetOf<Long>())
+    private val streamCacheTriggeredSongIds = mutableSetOf<Long>()
+    private val shouldSaveStream = settingsPreferences.shouldSaveStream
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     // 打卡上报用的挂钟计时：轮询到的播放位置在后台/锁屏场景下不可靠（真机验证过，间歇性追不上进度），改用挂钟时间差，不依赖控制器状态同步
     private var trackStartElapsedMs: Long = 0L
@@ -238,6 +246,8 @@ class PlayerManager(
             mediaController.repeatMode = if (playbackQueue.playMode.value == PlayMode.SINGLE_LOOP)
                 Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         }
+        // onReady 在 holder 完成赋值之前调用，重连到正在播放的服务后再唤醒一次。
+        progress.refreshClock()
     }
 
     // 设置队列并从指定位置开始播放
@@ -332,11 +342,14 @@ class PlayerManager(
         fetchUrlAndPlay(index)
     }
 
-    fun removeFromQueue(index: Int) {
-        if (index < 0 || index >= playbackQueue.size || playbackQueue.size <= 1) return
+    fun removeFromQueue(index: Int, expected: QueueItem): Boolean {
+        // 列表可能在手势结束前换歌、重排或补齐；不按旧索引删除另一首。
+        if (playbackQueue.itemAt(index) !== expected) return false
+        if (index < 0 || index >= playbackQueue.size || playbackQueue.size <= 1) return false
         val replayIndex = playbackQueue.removeAt(index)
         if (replayIndex >= 0) fetchUrlAndPlay(replayIndex)
         saveQueueState()
+        return true
     }
 
     fun moveInQueue(from: Int, to: Int) {
@@ -383,6 +396,8 @@ class PlayerManager(
     }
 
     fun pause() {
+        resumeOnSkipCancel = false
+        if (pendingSkipFromIndex != null) cancelPendingSkip()
         _playWhenReady.value = false
         controllerHolder.pause()
         saveState()
@@ -413,7 +428,11 @@ class PlayerManager(
 
     fun togglePlayPause() {
         val item = _currentTrack.value ?: return
-        if (!_isPlaying.value && item.localConfiguration == null) {
+        if (_isPlaying.value || _playWhenReady.value || pendingSkipFromIndex != null) {
+            pause()
+            return
+        }
+        if (item.localConfiguration == null) {
             // 重启后队列为空，从恢复的 track 元数据重建 1 项队列
             if (playbackQueue.isEmpty) {
                 val songId = item.mediaId.toLongOrNull() ?: return
@@ -430,7 +449,7 @@ class PlayerManager(
             fetchUrlAndPlay(indexToPlay, progress.currentPosition.value)
             return
         }
-        if (_isPlaying.value) pause() else resume()
+        resume()
     }
 
     fun saveState() {
@@ -454,6 +473,8 @@ class PlayerManager(
 
     // 清空播放队列中除当前播放歌曲外的其他歌曲，重置播放状态并同步本地持久化状态
     fun clearQueue() {
+        resumeOnSkipCancel = false
+        if (pendingSkipFromIndex != null) cancelPendingSkip()
         val currentTrackItem = playbackQueue.keepOnlyCurrent()
 
         if (currentTrackItem != null) {
@@ -508,13 +529,15 @@ class PlayerManager(
         networkGuard.cancelRecoveryWait()
         pendingStartPosition = startPosition
 
-        val fromIndex = playbackQueue.currentIndex.value
+        val fromIndex = pendingSkipFromIndex ?: playbackQueue.currentIndex.value
 
         activePlayJob = scope.launch {
             val fetchStartedAt = SystemClock.elapsedRealtime()
             PerformanceMonitor.mark("track_prepare_start", "songId=${item.songId} local=${item.localUri != null} prefetched=${prefetchedUrl != null}")
             // 本地外部音频直接播放
             if (item.localUri != null) {
+                pendingSkipFromIndex = null
+                resumeOnSkipCancel = false
                 playbackQueue.setCurrentIndex(index)
                 saveQueueState()
                 progress.resetTo(startPosition, preserveDuration = startPosition > 0L)
@@ -537,7 +560,8 @@ class PlayerManager(
             playbackQueue.setCurrentIndex(index)
             saveQueueState()
             // 目标歌曲的播放地址还没请求回来之前，允许滑动手势整个撤销这次切歌
-            pendingSkipFromIndex = fromIndex
+            pendingSkipFromIndex = if (localRecord == null && cachedAudio == null && prefetchedUrl == null) fromIndex else null
+            if (pendingSkipFromIndex == null) resumeOnSkipCancel = false
 
             // 立即重置当前进度与时长；断点续播时保留已有时长避免进度条闪烁
             progress.resetTo(startPosition, preserveDuration = startPosition > 0L)
@@ -569,6 +593,10 @@ class PlayerManager(
                 return@launch
             }
 
+            if (index != fromIndex && (_isPlaying.value || _playWhenReady.value)) {
+                resumeOnSkipCancel = true
+                controllerHolder.pause()
+            }
             repository.getSongAudioInfo(item.songId).collect { result ->
                 result.onSuccess { info ->
                     PerformanceMonitor.mark(
@@ -577,6 +605,7 @@ class PlayerManager(
                     )
                     val mediaItem = item.toMediaItem(info.url, playbackQueue.playContext.value, customCacheKey = info.cacheKey)
                     pendingSkipFromIndex = null
+                    resumeOnSkipCancel = false
                     controllerHolder.playItem(mediaItem, playbackQueue.playMode.value, startPosition)
                 }.onFailure { throwable ->
                     AppLogger.w(TAG, "获取播放URL失败 songId=${item.songId} index=$index networkRetryAttempt=$networkRetryAttempt", throwable)
@@ -591,16 +620,20 @@ class PlayerManager(
     }
 
     // 滑动切歌手势专用：目标歌曲的播放地址还没请求回来、还没真正调用播放前可以整个撤销，
-    // 当前歌曲播放不受影响；已经来不及（播放已经切过去）就返回 false
+    // 如果等待新链接时暂停了原曲，撤销后继续原曲；切歌已完成时返回 false
     fun cancelPendingSkip(): Boolean {
         val fromIndex = pendingSkipFromIndex ?: return false
         activePlayJob?.cancel()
+        networkGuard.cancelRecoveryWait()
         pendingSkipFromIndex = null
         playbackQueue.setCurrentIndex(fromIndex)
         saveQueueState()
         // resetTo() 已经把进度条乐观置零/清空时长，撤销后按播放器的真实位置纠正回来
         progress.setPosition(controllerHolder.currentPosition)
         progress.updateDurationFromController()
+        val shouldResume = resumeOnSkipCancel
+        resumeOnSkipCancel = false
+        if (shouldResume) resume()
         return true
     }
 
@@ -613,7 +646,7 @@ class PlayerManager(
 
     // 播放进度达标时触发边听边存
     private fun maybeCheckStreamCacheProgress(songId: Long, positionMs: Long, durationMs: Long) {
-        if (durationMs <= 0L || positionMs * 5 < durationMs * 4) return
+        if (!shouldSaveStream.value || durationMs <= 0L || positionMs * 5 < durationMs * 4) return
         if (streamCacheTriggeredSongIds.contains(songId)) return
         val currentItem = playbackQueue.currentItem() ?: return
         if (currentItem.songId != songId || currentItem.localUri != null) return
@@ -623,26 +656,15 @@ class PlayerManager(
     private fun maybeTriggerStreamCache(item: QueueItem) {
         if (item.songId <= 0L || item.localUri != null) return
         if (!streamCacheTriggeredSongIds.add(item.songId)) return
-        scope.launch(Dispatchers.IO) {
-            // Passive weak-network caching reuses the bytes already being read.
-            // Avoid a second full download/tagging task alongside this playback.
-            if (settingsPreferences.weakNetworkCacheEnabled.first()) {
-                // Remember this decision for the track, rather than launching
-                // another DataStore check on every high-frequency progress tick.
-                return@launch
+        scope.launch {
+            if (downloadPreferences.findVerifiedRecord(item.songId) != null) return@launch
+            val quality = withContext(Dispatchers.IO) {
+                if (isWifiConnected()) settingsPreferences.wifiQuality.first()
+                else settingsPreferences.mobileQuality.first()
             }
-            val enabled = settingsPreferences.streamCacheEnabled.first()
-            if (!enabled) {
+            if (!shouldSaveStream.value) {
                 streamCacheTriggeredSongIds.remove(item.songId)
                 return@launch
-            }
-            val isDownloaded = downloadPreferences.findVerifiedRecord(item.songId) != null
-            if (isDownloaded) return@launch
-
-            val quality = if (isWifiConnected()) {
-                settingsPreferences.wifiQuality.first()
-            } else {
-                settingsPreferences.mobileQuality.first()
             }
 
             val trackInfo = DownloadTrackInfo(
@@ -758,10 +780,12 @@ class PlayerManager(
     private fun skipToNextOnError(failedIndex: Int) {
         consecutiveErrors++
         if (consecutiveErrors >= 3 || playbackQueue.size <= 1) {
+            pendingSkipFromIndex = null
+            resumeOnSkipCancel = false
             AppLogger.e(TAG, "连续 $consecutiveErrors 次播放失败，放弃自动切歌 failedIndex=$failedIndex queueSize=${playbackQueue.size}")
             _playWhenReady.value = false
             scope.launch {
-                Toast.makeText(context, "无法获取该歌曲的播放链接", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "连续播放失败，已停止自动切歌", Toast.LENGTH_SHORT).show()
             }
             return
         }
@@ -807,7 +831,27 @@ class PlayerManager(
         }
     }
 
+    override fun onTracksChanged(tracks: Tracks) {
+        val format = tracks.groups.asSequence()
+            .filter { it.type == C.TRACK_TYPE_AUDIO }
+            .flatMap { group ->
+                (0 until group.length).asSequence()
+                    .filter { group.isTrackSelected(it) }
+                    .map { group.getTrackFormat(it) }
+            }
+            .firstOrNull()
+        _actualAudioFormat.value = format?.let {
+            listOfNotNull(
+                it.sampleMimeType?.substringAfter('/')?.uppercase(),
+                it.sampleRate.takeIf { rate -> rate > 0 }?.let { rate -> "$rate Hz" },
+                it.channelCount.takeIf { channels -> channels > 0 }?.let { channels -> "$channels 声道" },
+                it.bitrate.takeIf { bitrate -> bitrate > 0 }?.let { bitrate -> "${bitrate / 1000} kbps" }
+            ).joinToString(" · ").ifBlank { null }
+        }
+    }
+
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        _actualAudioFormat.value = null
         AppLogger.i(TAG, "切歌: songId=${mediaItem?.mediaId} reason=${transitionReasonName(reason)}")
         PerformanceMonitor.mark(
             "track_transition",
@@ -841,6 +885,7 @@ class PlayerManager(
         )
         if (playbackState == Player.STATE_READY) {
             progress.updateDurationFromController()
+            progress.refreshClock()
             // READY can be emitted more than once while a stream settles. The preloader
             // deduplicates the URL so repeated callbacks do not enqueue duplicate decodes.
             playbackQueue.nextItemByMode()?.let { coverPreloader.preload(it.coverUrl) }
@@ -855,7 +900,14 @@ class PlayerManager(
         super.onPlayerError(error)
         AppLogger.e(TAG, "播放器报错 errorCode=${error.errorCodeName} songId=${_currentTrack.value?.mediaId}", error)
         scope.launch {
-            Toast.makeText(context, "当前歌曲无法播放，已自动跳过", Toast.LENGTH_SHORT).show()
+            val message = when (error.errorCode) {
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "当前歌曲音频解码失败"
+                else -> "当前歌曲播放失败"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
         skipToNextOnError(playbackQueue.currentIndex.value)
     }

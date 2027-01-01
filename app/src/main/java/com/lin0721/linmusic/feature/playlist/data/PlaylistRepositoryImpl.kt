@@ -24,7 +24,16 @@ class PlaylistRepositoryImpl(
         request = { apiService.getPlaylistDetail(PlaylistDetailRequest(id = id)) },
         isSuccess = { it.isSuccess && it.playlist != null },
         code = { it.code },
-        transform = { it.playlist!! }
+        transform = { response ->
+            val playlist = response.playlist!!
+            val privileges = response.privileges.orEmpty().associateBy { it.id }
+            if (privileges.isEmpty()) playlist else playlist.copy(
+                tracks = playlist.tracks.map { track ->
+                    val privilege = privileges[track.id] ?: return@map track
+                    track.copy(privilege = privilege)
+                }
+            )
+        }
     )
 
     override fun loadMoreTracks(trackIds: List<Long>): Flow<Result<List<Track>>> =

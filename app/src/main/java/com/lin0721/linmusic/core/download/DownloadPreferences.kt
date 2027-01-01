@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -45,32 +47,49 @@ class DownloadPreferences(private val context: Context) {
         private val json = Json { ignoreUnknownKeys = true }
     }
 
-    val records: Flow<List<DownloadRecord>> = context.downloadDataStore.data.map { prefs ->
-        decodeRecords(prefs[KEY_RECORDS])
+    // 主副屏的歌曲行共用最新一版记录。普通列表滚动只查索引，文件存在性仍实时检查。
+    private class Snapshot(val raw: String?, val records: List<DownloadRecord>) {
+        val byId = buildMap {
+            for (record in records) putIfAbsent(record.songId, record)
+        }
     }
+
+    private val snapshotLock = Mutex()
+    private var latest: Snapshot? = null
+    private val snapshots = context.downloadDataStore.data.map { prefs ->
+        val raw = prefs[KEY_RECORDS]
+        snapshotLock.withLock {
+            latest?.takeIf { it.raw == raw } ?: withContext(Dispatchers.Default) {
+                Snapshot(raw, decodeRecords(raw))
+            }.also { latest = it }
+        }
+    }
+
+    val records: Flow<List<DownloadRecord>> = snapshots.map { it.records }
 
     suspend fun isDownloaded(songId: Long): Boolean = downloadedQualityFor(songId).first() != null
 
     // 响应式查询已下载音质，文件不存在时自动清理失效记录
-    fun downloadedQualityFor(songId: Long): Flow<String?> = records
-        .map { list -> list.firstOrNull { it.songId == songId } }
+    fun downloadedQualityFor(songId: Long): Flow<String?> = snapshots
+        .map { it.byId[songId] }
         .distinctUntilChanged()
         .map { record -> record?.let { verifyOrPurge(it) }?.quality }
 
     // 一次性查询校验通过的下载记录
     suspend fun findVerifiedRecord(songId: Long): DownloadRecord? =
-        records.first().firstOrNull { it.songId == songId }?.let { verifyOrPurge(it) }
+        snapshots.first().byId[songId]?.let { verifyOrPurge(it) }
 
     // 校验文件存在性并清理失效记录
     private suspend fun verifyOrPurge(record: DownloadRecord): DownloadRecord? {
-        if (!isDefaultDownloadDirectoryUri(record.mediaStoreUri)) {
-            removeRecord(record.songId)
-            return null
+        if (isDefaultDownloadDirectoryUri(record.mediaStoreUri) && fileExists(record.mediaStoreUri)) {
+            return record
         }
-        return if (fileExists(record.mediaStoreUri)) record else {
-            removeRecord(record.songId)
-            null
+        // 双屏可能同时校验同一旧记录。只清理本次检查的版本，保留刚下载的新文件。
+        context.downloadDataStore.edit { prefs ->
+            val records = decodeRecords(prefs[KEY_RECORDS])
+            if (record in records) prefs[KEY_RECORDS] = json.encodeToString(records - record)
         }
+        return null
     }
 
     // 检查目标 Uri 文件是否存在

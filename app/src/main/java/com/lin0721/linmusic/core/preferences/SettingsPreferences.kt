@@ -185,6 +185,11 @@ class SettingsPreferences(private val context: Context) {
         context.settingsDataStore.edit { it[KEY_WEAK_NETWORK_CACHE_ENABLED] = enabled }
     }
 
+    // 同一份偏好快照判断，避免在逐字歌词的每次进度更新时重复读取设置。
+    internal val shouldSaveStream: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_STREAM_CACHE_ENABLED] == true && prefs[KEY_WEAK_NETWORK_CACHE_ENABLED] == false
+    }.distinctUntilChanged()
+
     val streamCacheEnabled: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_STREAM_CACHE_ENABLED] ?: false
     }
@@ -445,6 +450,13 @@ class SettingsPreferences(private val context: Context) {
     }
 
     // 全屏歌词行间距 Flow（dp）
+    private val passengerSpacingKey = intPreferencesKey("passenger_lyric_spacing")
+    val passengerLyricSpacing: Flow<Int> = context.settingsDataStore.data.map { it[passengerSpacingKey] ?: 12 }
+
+    suspend fun savePassengerLyricSpacing(spacing: Int) {
+        context.settingsDataStore.edit { it[passengerSpacingKey] = spacing }
+    }
+
     val fullScreenLyricLineSpacing: Flow<Int> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_FULL_SCREEN_LYRIC_LINE_SPACING] ?: 24
     }
@@ -557,6 +569,17 @@ class SettingsPreferences(private val context: Context) {
     }
 
     // 全屏歌词对齐方式 Flow
+    private fun lyricPositionKey(passenger: Boolean) =
+        booleanPreferencesKey(if (passenger) "passenger_lyric_upper" else "driver_lyric_upper")
+
+    fun lyricPositionUpper(passenger: Boolean): Flow<Boolean> = context.settingsDataStore.data.map {
+        it[lyricPositionKey(passenger)] ?: false
+    }
+
+    suspend fun saveLyricPositionUpper(passenger: Boolean, upper: Boolean) {
+        context.settingsDataStore.edit { it[lyricPositionKey(passenger)] = upper }
+    }
+
     val fullScreenLyricAlignment: Flow<String> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_FULL_SCREEN_LYRIC_ALIGNMENT] ?: "left"
     }

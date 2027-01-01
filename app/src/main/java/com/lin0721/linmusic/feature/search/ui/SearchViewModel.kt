@@ -241,7 +241,7 @@ class SearchViewModel(
         searchJob?.cancel()
         suggestJob?.cancel()
         _isSearchActive.value = true
-        _inputState.value = _inputState.value.copy(query = keyword, isSuggesting = false, suggestions = emptyList())
+        _inputState.value = _inputState.value.copy(query = keyword, submission = _inputState.value.submission + 1, isSuggesting = false, suggestions = emptyList())
         viewModelScope.launch { historyPreferences.addKeyword(keyword) }
 
         // 关键词已更换，其余 Tab 缓存的旧结果失效，切回时会重新拉取

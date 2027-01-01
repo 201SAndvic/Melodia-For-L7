@@ -161,9 +161,9 @@ fun PlaylistScreen(
     var showLoginSheet by remember { mutableStateOf(false) }
     var showWebViewLogin by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
-    var showCommentFloor by remember { mutableStateOf(false) }
     val composerState by viewModel.composerState.collectAsStateWithLifecycle()
     val floorState by viewModel.floorState.collectAsStateWithLifecycle()
+    val showCommentFloor = floorState !is CommentFloorState.Idle
     var showMoreMenuSheet by remember { mutableStateOf(false) }
     var showImportTargetSheet by remember { mutableStateOf(false) }
     var showEditInfoDialog by remember { mutableStateOf(false) }
@@ -203,7 +203,7 @@ fun PlaylistScreen(
     }
 
     BackHandler(enabled = showCommentFloor && !isGlobalOverlayOpen) {
-        showCommentFloor = false
+        viewModel.closeCommentFloor()
     }
 
     LaunchedEffect(historyRecommendState.selectedDate) {
@@ -678,7 +678,6 @@ fun PlaylistScreen(
                 onLikeComment = viewModel::likeComment,
                 onUserClick = onNavigateToProfile,
                 onExpandFloor = { comment ->
-                    showCommentFloor = true
                     viewModel.openCommentFloor(comment)
                 },
                 onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
@@ -704,7 +703,7 @@ fun PlaylistScreen(
                 floorState = floorState,
                 currentUserId = userProfile?.uid,
                 composerState = composerState,
-                onBack = { showCommentFloor = false },
+                onBack = { viewModel.closeCommentFloor() },
                 onLoadMore = viewModel::loadMoreCommentFloor,
                 onSubmitReply = { parentCommentId, content ->
                     viewModel.submitCommentReply(parentCommentId, content)
@@ -712,7 +711,7 @@ fun PlaylistScreen(
                 onRequireLogin = { showLoginSheet = true },
                 onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
                 onLikeClick = { comment -> viewModel.likeComment(comment) },
-                onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
+                onRetry = viewModel::retryCommentFloor,
                 onUserClick = onNavigateToProfile
             )
         }
@@ -954,7 +953,7 @@ fun PlaylistScreen(
                                         }
                                     }
                                 }
-
+            
                 }
             }
         }

@@ -15,7 +15,7 @@ enum class PerformanceOptimization(val key: String) {
 data class PlayerCardLoadPolicy(val comments: Boolean, val wiki: Boolean, val artists: Boolean)
 
 /** Each option is independent. The old switch only supplies defaults during upgrade. */
-data class PerformanceOptimizations(val enabledOptions: Set<PerformanceOptimization> = emptySet()) {
+data class PerformanceOptimizations(val enabledOptions: Set<PerformanceOptimization> = setOf(PerformanceOptimization.SUSPEND_COVERED_PLAYER)) {
     fun enabled(option: PerformanceOptimization): Boolean = option in enabledOptions
 
     fun with(option: PerformanceOptimization, enabled: Boolean): PerformanceOptimizations =
@@ -39,7 +39,7 @@ data class PerformanceOptimizations(val enabledOptions: Set<PerformanceOptimizat
     companion object {
         fun fromStored(legacyEnabled: Boolean, overrides: Map<PerformanceOptimization, Boolean>): PerformanceOptimizations =
             PerformanceOptimizations(PerformanceOptimization.entries.filter {
-                overrides[it] ?: legacyEnabled
+                overrides[it] ?: (legacyEnabled || it == PerformanceOptimization.SUSPEND_COVERED_PLAYER)
             }.toSet())
     }
 }

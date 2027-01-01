@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.feature.home.domain
 
 // 排行榜领域模型（UI 层直接使用，与 DTO 解耦）
+@kotlinx.serialization.Serializable
 data class ToplistInfo(
     val id: Long,
     val name: String,

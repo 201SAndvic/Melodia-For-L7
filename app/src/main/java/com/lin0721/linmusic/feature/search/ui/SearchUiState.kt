@@ -32,6 +32,7 @@ sealed interface SearchResultsUiState {
 
 // 搜索输入框与联想词状态
 data class SearchInputState(
+    val submission: Long = 0,
     val query: String = "",
     val isSuggesting: Boolean = false,
     val suggestions: List<SearchSuggestion> = emptyList()

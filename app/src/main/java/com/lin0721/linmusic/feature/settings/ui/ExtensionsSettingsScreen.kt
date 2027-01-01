@@ -187,7 +187,7 @@ fun ExtensionsSettingsView(viewModel: SettingsViewModel) {
                                         }
                                     }
                                 }
-
+            
                 }
             }
         }

@@ -41,6 +41,7 @@ fun MelodiaNavHost(
     onNavigateToLocalMusic: () -> Unit,
     onBack: () -> Unit
 ) {
+    val pageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     AnimatedContent(
         targetState = currentScreen,
         transitionSpec = {
@@ -91,7 +92,7 @@ fun MelodiaNavHost(
                     onNavigateToProfile = onNavigateToProfile
                 )
             }
-            is Screen.Search -> {
+            is Screen.Search -> pageState.SaveableStateProvider("search") {
                 com.lin0721.linmusic.feature.search.ui.SearchScreen(
                     autoFocus = searchAutoFocus,
                     onOpenSidebar = onOpenSidebar,

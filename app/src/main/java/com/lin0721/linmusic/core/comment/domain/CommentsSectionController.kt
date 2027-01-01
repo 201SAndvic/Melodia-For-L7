@@ -9,6 +9,7 @@ import com.lin0721.linmusic.core.network.ResourceProvider
 import com.lin0721.linmusic.core.network.toUserMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +63,8 @@ class CommentsSectionController(
     private var threadId: String = ""
     private var currentSortType: CommentSortType = CommentSortType.RECOMMEND
     private var currentPageNo: Int = 1
+    private var floorJob: Job? = null
+    private var floorOwner: CommentItem? = null
     private var pageLoadJob: Job? = null
     private val sortCache = mutableMapOf<CommentSortType, TabCacheEntry>()
 
@@ -70,6 +73,8 @@ class CommentsSectionController(
         pageLoadJob?.cancel()
         pageLoadJob = null
         if (this.threadId != threadId) {
+            closeFloor()
+            _composerState.value = CommentComposerState.Idle
             this.threadId = threadId
             sortCache.clear()
             currentPageNo = 1
@@ -84,7 +89,7 @@ class CommentsSectionController(
         if (this.threadId == threadId && _commentsState.value is CommentsState.Success) {
             return
         }
-        this.threadId = threadId
+        if (this.threadId != threadId) pauseLoadingFor(threadId)
         sortCache.clear()
         this.currentPageNo = 1
         _commentsState.value = CommentsState.Loading(sortType = currentSortType)
@@ -107,6 +112,7 @@ class CommentsSectionController(
     fun changeSort(sortType: CommentSortType) {
         if (sortType == currentSortType) return
         currentSortType = sortType
+        pageLoadJob?.cancel()
         val cached = sortCache[sortType]
         if (cached != null) {
             currentPageNo = cached.pageNo
@@ -132,7 +138,7 @@ class CommentsSectionController(
         pageLoadJob = scope.launch {
             repository.getCommentsV2(requestThreadId, pageNo, PAGE_SIZE, cursor, sortType).collect { result ->
                 // 请求发出后 threadId 变了（切歌）或排序又被切换过，说明这次响应已经过期，丢弃不覆盖当前状态
-                if (requestThreadId != threadId || sortType != currentSortType) return@collect
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive || requestThreadId != threadId || sortType != currentSortType) return@collect
                 result.onSuccess { data ->
                     currentPageNo = pageNo
                     val previous = if (append) _commentsState.value as? CommentsState.Success else null
@@ -243,6 +249,7 @@ class CommentsSectionController(
         if (content.isBlank()) return
         _composerState.value = CommentComposerState.Submitting
         val requestThreadId = threadId
+        val requestedFloor = floorOwner?.commentId
         val optimisticReply = buildOptimisticComment(author, content, parentCommentId = parentCommentId)
         scope.launch {
             repository.replyComment(requestThreadId, parentCommentId, content).collect { result ->
@@ -253,12 +260,12 @@ class CommentsSectionController(
 
                     val floor = _floorState.value as? CommentFloorState.Success
                     val commentToInsert = newComment ?: optimisticReply
-                    if (floor != null) {
+                    if (floor != null && floor.ownerComment.commentId == requestedFloor) {
                         _floorState.value = floor.copy(replies = listOf(commentToInsert) + floor.replies)
                     }
 
                     // 楼主评论的"展开 N 条回复"计数同步 +1，不管当前有没有打开楼层页都要更新
-                    val topLevelCommentId = floor?.ownerComment?.commentId ?: parentCommentId
+                    val topLevelCommentId = requestedFloor ?: parentCommentId
                     val listState = _commentsState.value as? CommentsState.Success
                     if (listState != null) {
                         fun bumpReplyCount(item: CommentItem) =
@@ -313,6 +320,7 @@ class CommentsSectionController(
     }
 
     fun openFloor(comment: CommentItem) {
+        floorOwner = comment
         _floorState.value = CommentFloorState.Loading
         fetchFloor(comment, time = -1, append = false)
     }
@@ -325,16 +333,27 @@ class CommentsSectionController(
         fetchFloor(state.ownerComment, time = lastTime, append = true)
     }
 
+    fun retryFloor() {
+        floorOwner?.let(::openFloor)
+    }
+
     fun closeFloor() {
+        floorJob?.cancel()
+        floorJob = null
+        floorOwner = null
         _floorState.value = CommentFloorState.Idle
     }
 
     private fun fetchFloor(ownerComment: CommentItem, time: Long, append: Boolean) {
-        scope.launch {
-            repository.getFloorComments(threadId, ownerComment.commentId, time, PAGE_SIZE).collect { result ->
+        floorJob?.cancel()
+        val requestedThread = threadId
+        floorJob = scope.launch {
+            repository.getFloorComments(requestedThread, ownerComment.commentId, time, PAGE_SIZE).collect { result ->
+                if (requestedThread != threadId || floorOwner?.commentId != ownerComment.commentId ||
+                    !kotlinx.coroutines.currentCoroutineContext().isActive) return@collect
                 result.onSuccess { data ->
                     val previous = _floorState.value as? CommentFloorState.Success
-                    val merged = if (append && previous != null) previous.replies + data.comments else data.comments
+                    val merged = if (append && previous != null) (previous.replies + data.comments).distinctBy { it.commentId } else data.comments
                     _floorState.value = CommentFloorState.Success(
                         ownerComment = ownerComment,
                         replies = merged,

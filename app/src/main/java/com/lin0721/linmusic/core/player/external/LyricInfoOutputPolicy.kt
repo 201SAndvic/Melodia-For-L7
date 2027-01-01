@@ -13,6 +13,10 @@ object LyricInfoOutputPolicy {
     // Ordinary ASCII spaces are discarded by many readers and trigger a no-lyrics message.
     const val HUD_BLANK = "\u2800"
     private val credits = Regex("""^(?:作词|作曲|编曲|词曲|制作人|制作|混音|母带|录音|演唱|歌手|专辑|歌曲|词|曲|发行|出品|版权|词作者|曲作者|录音师|混音师|制作公司|发行公司|OP|SP|ISRC|Composer|Lyricist|Arranger|Producer|Mixed by|Mastered by|Written by|Lyrics by|Composed by|Artist|Album|Title|Copyright)\s*[:：].*$""", RegexOption.IGNORE_CASE)
+    private val staffPrefix = Regex(
+        """^(?:作[ \t　]*[词詞曲]|[编編][ \t　]*曲|[词詞]曲|作曲人|作[词詞]人|[编編]曲人|[编編]曲者|作曲者|制作人|製作人|词曲作者|作词作曲|作詞作曲|配器|编配|作曲及编曲|曲作者|词作者|Music by|Lyrics by|Arranged by|Composed by|Composer|Arranger)(?:\s*[/&、・＋+]\s*[\p{L} ]+)*[ \t　]*(?:[:：=／/丨|﹕\-—–]+|[ \t　]+)\s*\S+""",
+        RegexOption.IGNORE_CASE
+    )
     private val instrumental = Regex("""^(?:纯音乐(?:[，,。\s]*(?:请欣赏|敬请欣赏))?[。.!！]?|instrumental|instrumental music|no lyrics|music only)$""", RegexOption.IGNORE_CASE)
     private val aliases = mapOf(
         "zh" to setOf("中文", "汉语", "国语", "华语", "普通话", "粤语", "闽南语", "台语", "客家语", "chinese", "mandarin", "cantonese", "zh", "zh-cn", "zh-tw"),
@@ -48,8 +52,8 @@ object LyricInfoOutputPolicy {
     }
 
     fun isMetadata(text: String): Boolean {
-        val value = text.trim()
-        return credits.matches(value) || value.startsWith("http://") || value.startsWith("https://") ||
+        val value = text.trim { it.isWhitespace() || it in "\uFEFF\u200B【】[]（）()" }
+        return staffPrefix.containsMatchIn(value) || credits.matches(value) || value.startsWith("http://") || value.startsWith("https://") ||
             (value.startsWith("{") && (value.contains("\"c\"") || value.contains("\"lyric\"") || value.contains("\"songName\"")))
     }
 
@@ -83,7 +87,12 @@ object LyricInfoOutputPolicy {
               language: String, settings: LyricInfoOutputSettings): String {
         val selected = select(lines, language, settings)
         val silent = selected.isEmpty() && settings.clearInstrumental
-        val outputLines = if (selected.isEmpty()) listOf(LyricLine(0, text = if (silent) HUD_BLANK else "纯音乐")) else selected
+        // A receiver can display the first timed row immediately, even during the intro.
+        val outputLines = when {
+            selected.isEmpty() -> listOf(LyricLine(0, text = if (silent) HUD_BLANK else "纯音乐"))
+            settings.filterCredits && selected.first().timeMs > 0 -> listOf(LyricLine(0, text = HUD_BLANK)) + selected
+            else -> selected
+        }
         val lrc = LyricInfoBuilder.buildPlainLrc(outputLines) + "\n"
         if (settings.format == LyricInfoFormat.HUD_LRC) return lrc
         // Empty tracks only need a clearing signal: never send an information-only
@@ -96,7 +105,7 @@ object LyricInfoOutputPolicy {
         // Readers may prefer any of these fields. All must obey the selected language rule.
         json.put("lyric", lrc)
         json.put("translationLyric", lrc)
-        json.put("rawLyric", if (selected.isEmpty()) lrc else LyricInfoBuilder.buildRawLyric(selected) + "\n")
+        json.put("rawLyric", if (selected.isEmpty()) lrc else LyricInfoBuilder.buildRawLyric(outputLines) + "\n")
         return json.toString()
     }
 }

@@ -15,6 +15,7 @@ interface CloudRepository {
     fun matchCloudSong(userId: Long, songId: Long, adjustSongId: Long): Flow<Result<Unit>>
 }
 
+@kotlinx.serialization.Serializable
 data class CloudPage(
     val songs: List<CloudSong>,
     val quota: CloudQuota,

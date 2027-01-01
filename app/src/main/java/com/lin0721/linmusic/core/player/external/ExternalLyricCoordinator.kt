@@ -366,17 +366,22 @@ class ExternalLyricCoordinator(
         }
     }
 
-    fun applyToMediaMetadata(builder: MediaMetadata.Builder, original: MediaMetadata): MediaMetadata {
+    fun applyToMediaMetadata(builder: MediaMetadata.Builder, original: MediaMetadata, mediaId: String?): MediaMetadata {
+        val sameTrack = mediaId?.toLongOrNull() == currentSongId
         // Without a Bluetooth override, the player's metadata already has the new track title;
         // the coordinator's track observer may still be processing the previous song.
-        if (outputs.bluetooth && displayedTitle.isNotBlank()) {
+        if (sameTrack && outputs.bluetooth && displayedTitle.isNotBlank()) {
             builder.setTitle(displayedTitle)
         }
 
         val existingExtras = original.extras
-        if (outputs.lyricInfo && currentLyricInfoJson.isNotBlank()) {
+        if (outputs.lyricInfo && mediaId != null) {
             val bundle = if (existingExtras != null) Bundle(existingExtras) else Bundle()
-            bundle.putString("lyricInfo", currentLyricInfoJson)
+            // Media3 can ask for the next track before the controller observes it.
+            val payload = if (sameTrack && currentLyricInfoJson.isNotBlank()) currentLyricInfoJson
+                else LyricInfoOutputPolicy.build("", "", mediaId, "", emptyList(), "",
+                    lyricInfoSettings.copy(clearInstrumental = true))
+            bundle.putString("lyricInfo", payload)
             builder.setExtras(bundle)
         } else if (existingExtras != null && existingExtras.containsKey("lyricInfo")) {
             val bundle = Bundle(existingExtras)

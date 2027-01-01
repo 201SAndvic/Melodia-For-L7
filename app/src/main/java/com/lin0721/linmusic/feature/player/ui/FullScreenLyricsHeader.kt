@@ -32,6 +32,7 @@ fun FullScreenLyricsHeader(
     title: String,
     artist: String,
     onClose: () -> Unit,
+    headerActions: @Composable () -> Unit,
     onMoreClick: () -> Unit,
     onDragDelta: (Float) -> Unit,
     onDragStart: () -> Unit,
@@ -83,6 +84,7 @@ fun FullScreenLyricsHeader(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
+        headerActions()
         MelodiaIconButton(onClick = onMoreClick) {
             Icon(
                 imageVector = Icons.Default.MoreVert,

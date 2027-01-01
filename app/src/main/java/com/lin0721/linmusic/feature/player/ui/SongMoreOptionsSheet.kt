@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -55,10 +56,12 @@ fun SongMoreOptionsSheet(
     isLiked: Boolean,
     sleepTimerRemaining: Long,
     currentQuality: String,
+    actualAudioFormat: String?,
     onToggleLike: () -> Unit,
     onAlbumClick: () -> Unit,
     onArtistClick: () -> Unit,
     onShowTimerClick: () -> Unit,
+    onCommentsClick: () -> Unit,
     onQualitySelected: (String) -> Unit,
     isIntelligence: Boolean,
     onToggleIntelligence: (Boolean) -> Unit,
@@ -132,6 +135,15 @@ fun SongMoreOptionsSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    actualAudioFormat?.let { format ->
+                        Text(
+                            text = "实际播放 · $format",
+                            color = TextGray,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -148,6 +160,14 @@ fun SongMoreOptionsSheet(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                OptionRow(
+                    icon = Icons.Default.Comment,
+                    text = "评论",
+                    onClick = {
+                        onDismiss()
+                        onCommentsClick()
+                    }
+                )
                 // 1. 专辑信息项
                 OptionRow(
                     icon = Icons.Rounded.Album,
@@ -370,7 +390,7 @@ fun SongMoreOptionsSheet(
                                                         }
                                                     }
                                                 }
-
+                    
                         }
                     }
                 }

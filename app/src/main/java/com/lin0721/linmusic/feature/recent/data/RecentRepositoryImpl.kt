@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.recent.data
 
+import com.lin0721.linmusic.core.network.WeakNetworkCache
 import com.lin0721.linmusic.core.network.apiFlow
 import com.lin0721.linmusic.feature.recent.domain.RecentAlbum
 import com.lin0721.linmusic.feature.recent.domain.RecentPlaylist
@@ -11,24 +12,34 @@ import kotlinx.coroutines.flow.Flow
 private const val MAX_RECORDS = 100
 
 class RecentRepositoryImpl(
-    private val apiService: RecentApi
+    private val apiService: RecentApi,
+    private val cache: WeakNetworkCache
 ) : RecentRepository {
 
-    override fun getRecentSongs(): Flow<Result<List<RecentSong>>> = apiFlow(
+    override fun getRecentSongs(): Flow<Result<List<RecentSong>>> =
+        cache.cached("recent_Songs") { loadRecentSongs() }
+
+    private fun loadRecentSongs(): Flow<Result<List<RecentSong>>> = apiFlow(
         request = { apiService.getRecentSongs() },
         isSuccess = { it.isSuccess && it.data != null },
         code = { it.code },
         transform = { response -> response.data!!.list.take(MAX_RECORDS).map { it.toDomain() } }
     )
 
-    override fun getRecentPlaylists(): Flow<Result<List<RecentPlaylist>>> = apiFlow(
+    override fun getRecentPlaylists(): Flow<Result<List<RecentPlaylist>>> =
+        cache.cached("recent_Playlists") { loadRecentPlaylists() }
+
+    private fun loadRecentPlaylists(): Flow<Result<List<RecentPlaylist>>> = apiFlow(
         request = { apiService.getRecentPlaylists() },
         isSuccess = { it.isSuccess && it.data != null },
         code = { it.code },
         transform = { response -> response.data!!.list.take(MAX_RECORDS).map { it.toDomain() } }
     )
 
-    override fun getRecentAlbums(): Flow<Result<List<RecentAlbum>>> = apiFlow(
+    override fun getRecentAlbums(): Flow<Result<List<RecentAlbum>>> =
+        cache.cached("recent_Albums") { loadRecentAlbums() }
+
+    private fun loadRecentAlbums(): Flow<Result<List<RecentAlbum>>> = apiFlow(
         request = { apiService.getRecentAlbums() },
         isSuccess = { it.isSuccess && it.data != null },
         code = { it.code },

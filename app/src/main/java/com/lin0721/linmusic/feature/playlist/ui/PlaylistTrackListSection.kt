@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -46,19 +47,22 @@ fun LazyListScope.playlistTrackItems(
     onMoreClick: (Track) -> Unit,
     trackPlayCounts: Map<Long, Int> = emptyMap()
 ) {
-    items(tracks, key = { it.id }) { track ->
+    val activeTrackId = currentTrackId?.toLongOrNull()
+    items(tracks, key = { it.id }, contentType = { "playlist_track" }) { track ->
+        val rowData = remember(track) {
+            SongRowData(
+                id = track.id,
+                title = track.name,
+                artist = track.ar.joinToString(" • ") { it.name },
+                coverUrl = track.al.picUrl
+            )
+        }
         // SongRow 本身不接受外部 modifier，外层套 Box 挂 animateItem：
         // 切排序方式时 key 不变、位置变了，行会顺着新位置滑过去
         Box(modifier = Modifier.animateItem(trackFadeInSpec, trackPlacementSpec, trackFadeOutSpec)) {
             SongRow(
-                data = SongRowData(
-                    id = track.id,
-                    title = track.name,
-                    artist = track.ar.joinToString(" • ") { it.name },
-                    coverUrl = track.al.picUrl,
-                    isVip = track.fee == 1
-                ),
-                isActive = currentTrackId == track.id.toString(),
+                data = rowData,
+                isActive = activeTrackId == track.id,
                 isPlaying = isPlaying,
                 onClick = { onPlaySong(track) },
                 trailingSlot = {

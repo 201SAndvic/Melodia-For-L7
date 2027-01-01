@@ -3,6 +3,7 @@ package com.lin0721.linmusic.feature.playlist.data
 import com.lin0721.linmusic.core.model.EmptyBody
 import com.lin0721.linmusic.core.model.PlaylistCreator
 import com.lin0721.linmusic.core.model.PlaylistDetail
+import com.lin0721.linmusic.core.model.SongPrivilege
 import com.lin0721.linmusic.core.model.Track
 import kotlinx.serialization.Serializable
 import retrofit2.http.Body
@@ -79,7 +80,8 @@ data class PlaylistDetailRequest(
 @Serializable
 data class PlaylistDetailResponse(
     val code: Int = 0,
-    val playlist: PlaylistDetail? = null
+    val playlist: PlaylistDetail? = null,
+    val privileges: List<SongPrivilege>? = null
 ) {
     val isSuccess: Boolean get() = code == 200
 }

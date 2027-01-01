@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -75,6 +76,7 @@ fun FullScreenLyricsView(
     playMode: PlayMode,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
+    headerActions: @Composable () -> Unit,
     onMoreClick: () -> Unit
 ) {
     val simpleDecorations = com.lin0721.linmusic.core.ui.layout.LocalPerformanceOptimizations.current
@@ -84,11 +86,17 @@ fun FullScreenLyricsView(
     var timerJob by remember { mutableStateOf<Job?>(null) }
 
     val settingsPreferences: SettingsPreferences = koinInject()
+    val passenger = com.lin0721.linmusic.core.ui.layout.LocalPassengerDisplay.current
+    val toolbarInHeader = passenger && com.lin0721.linmusic.core.ui.layout.LocalMelodiaWindow.current.width >= 620.dp
+    val upper by remember(settingsPreferences, passenger) {
+        settingsPreferences.lyricPositionUpper(passenger)
+    }.collectAsStateWithLifecycle(initialValue = false)
     val fullScreenLyricTextSize by settingsPreferences.fullScreenLyricTextSize.collectAsStateWithLifecycle(initialValue = 22)
     val fullScreenLyricAlignment by settingsPreferences.fullScreenLyricAlignment.collectAsStateWithLifecycle(initialValue = "left")
     val fullScreenLyricSecondaryMode by settingsPreferences.fullScreenLyricSecondaryMode.collectAsStateWithLifecycle(initialValue = "translation")
     val fullScreenKaraokeAdvancedEffect by settingsPreferences.fullScreenKaraokeAdvancedEffect.collectAsStateWithLifecycle(initialValue = true)
-    val fullScreenLyricLineSpacing by settingsPreferences.fullScreenLyricLineSpacing.collectAsStateWithLifecycle(initialValue = 24)
+    val fullScreenLyricLineSpacing by (if (passenger) settingsPreferences.passengerLyricSpacing
+        else settingsPreferences.fullScreenLyricLineSpacing).collectAsStateWithLifecycle(initialValue = if (passenger) 12 else 24)
     val fullScreenLyricSecondarySpacing by settingsPreferences.fullScreenLyricSecondarySpacing.collectAsStateWithLifecycle(initialValue = 6)
 
     val hasTranslation = remember(lyrics) { lyrics.any { it.translation != null } }
@@ -202,7 +210,7 @@ fun FullScreenLyricsView(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { dragState.onScreenHeightChange(it.height.toFloat()) }
-            .nestedScroll(dragState.nestedScrollConnection)
+            .then(if (showSettingsSheet) Modifier else Modifier.nestedScroll(dragState.nestedScrollConnection))
             .graphicsLayer {
                 translationY = dragState.offsetY
             }
@@ -223,6 +231,18 @@ fun FullScreenLyricsView(
                 title = title,
                 artist = artist,
                 onClose = onClose,
+                headerActions = {
+                    if (toolbarInHeader) FullScreenLyricsToolbar(
+                        secondaryMode = fullScreenLyricSecondaryMode,
+                        hasTranslation = hasTranslation,
+                        hasRoma = hasRoma,
+                        onToggleSecondaryMode = handleToggleSecondaryMode,
+                        onShareClick = handleShareLyrics,
+                        onSettingsClick = { showSettingsSheet = true },
+                        modifier = Modifier.width(152.dp)
+                    )
+                    headerActions()
+                },
                 onMoreClick = onMoreClick,
                 onDragDelta = { delta -> dragState.onHeaderDrag(delta) },
                 onDragStart = { dragState.onHeaderDragStart() },
@@ -244,6 +264,7 @@ fun FullScreenLyricsView(
                 alignment = fullScreenLyricAlignment,
                 secondaryMode = fullScreenLyricSecondaryMode,
                 lineSpacing = fullScreenLyricLineSpacing,
+                upper = upper,
                 secondarySpacing = fullScreenLyricSecondarySpacing,
                 advancedKaraokeEffect = fullScreenKaraokeAdvancedEffect,
                 isPlaying = isPlaying,
@@ -256,6 +277,7 @@ fun FullScreenLyricsView(
             )
 
             FullScreenControls(
+                toolbarInHeader = toolbarInHeader,
                 isPlaying = isPlaying,
                 currentPositionProvider = currentPositionProvider,
                 duration = duration,
@@ -277,13 +299,19 @@ fun FullScreenLyricsView(
 
         if (showSettingsSheet) {
             FullScreenLyricsSettingsSheet(
+                upper = upper,
+                passenger = passenger,
+                onUpperChange = { scope.launch { settingsPreferences.saveLyricPositionUpper(passenger, it) } },
                 fontSize = fullScreenLyricTextSize,
                 onFontSizeChange = { size ->
                     scope.launch { settingsPreferences.saveFullScreenLyricTextSize(size) }
                 },
                 lineSpacing = fullScreenLyricLineSpacing,
                 onLineSpacingChange = { spacing ->
-                    scope.launch { settingsPreferences.saveFullScreenLyricLineSpacing(spacing) }
+                    scope.launch {
+                        if (passenger) settingsPreferences.savePassengerLyricSpacing(spacing)
+                        else settingsPreferences.saveFullScreenLyricLineSpacing(spacing)
+                    }
                 },
                 secondarySpacing = fullScreenLyricSecondarySpacing,
                 onSecondarySpacingChange = { spacing ->

@@ -149,9 +149,9 @@ fun ArtistMvPlayerScreen(
 
     var quality by remember { mutableStateOf(1080) }
     var showCommentsSection by remember { mutableStateOf(false) }
-    var showCommentFloor by remember { mutableStateOf(false) }
     val composerState by viewModel.composerState.collectAsStateWithLifecycle()
     val floorState by viewModel.floorState.collectAsStateWithLifecycle()
+    val showCommentFloor = floorState !is CommentFloorState.Idle
 
     LaunchedEffect(mvId) {
         quality = 1080
@@ -232,7 +232,7 @@ fun ArtistMvPlayerScreen(
     LaunchedEffect(isFullscreen) {
         if (isFullscreen) {
             showCommentsSection = false
-            showCommentFloor = false
+            viewModel.closeCommentFloor()
         }
         onFullscreenChanged(isFullscreen)
         val insetsController = activity?.window?.let { WindowInsetsControllerCompat(it, view) }
@@ -262,7 +262,7 @@ fun ArtistMvPlayerScreen(
     val isGlobalOverlayOpen = LocalGlobalOverlayOpen.current
     BackHandler(enabled = isFullscreen && !isGlobalOverlayOpen) { exitFullscreen() }
     BackHandler(enabled = showCommentsSection && !isGlobalOverlayOpen) { showCommentsSection = false }
-    BackHandler(enabled = showCommentFloor && !isGlobalOverlayOpen) { showCommentFloor = false }
+    BackHandler(enabled = showCommentFloor && !isGlobalOverlayOpen) { viewModel.closeCommentFloor() }
 
     val exoPlayer = remember { ExoPlayer.Builder(context).build() }
 
@@ -988,8 +988,7 @@ fun ArtistMvPlayerScreen(
                         },
                         onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
                         onExpandFloor = { comment ->
-                            showCommentFloor = true
-                            viewModel.openCommentFloor(comment)
+                                    viewModel.openCommentFloor(comment)
                         },
                         onSortChange = viewModel::changeCommentSort,
                         onLoadMore = viewModel::loadMoreComments,
@@ -1013,7 +1012,7 @@ fun ArtistMvPlayerScreen(
                 floorState = floorState,
                 currentUserId = userProfile?.uid,
                 composerState = composerState,
-                onBack = { showCommentFloor = false },
+                onBack = { viewModel.closeCommentFloor() },
                 onLoadMore = viewModel::loadMoreCommentFloor,
                 onSubmitReply = { parentCommentId, content ->
                     viewModel.submitCommentReply(parentCommentId, content)
@@ -1021,7 +1020,7 @@ fun ArtistMvPlayerScreen(
                 onRequireLogin = { ToastManager.showToast("请先登录账号") },
                 onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
                 onLikeClick = { comment -> viewModel.likeComment(comment) },
-                onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
+                onRetry = viewModel::retryCommentFloor,
                 onUserClick = onNavigateToProfile
             )
         }

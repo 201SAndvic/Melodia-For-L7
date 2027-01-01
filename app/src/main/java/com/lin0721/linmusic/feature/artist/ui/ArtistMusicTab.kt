@@ -70,8 +70,7 @@ fun LazyListScope.artistMusicTab(
                     id = track.id,
                     title = track.name,
                     artist = track.ar.joinToString(" • ") { it.name },
-                    coverUrl = track.al.picUrl,
-                    isVip = track.fee == 1
+                    coverUrl = track.al.picUrl
                 ),
                 isActive = isActive,
                 isPlaying = isPlaying,

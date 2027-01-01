@@ -49,6 +49,7 @@ data class Track(
 // 歌曲权限详情
 @Serializable
 data class SongPrivilege(
+    val id: Long = 0,
     val dlLevel: String? = null,
     val plLevel: String? = null,
     val flLevel: String? = null,
@@ -149,7 +150,8 @@ data class CommentItem(
     val beReplied: List<BeRepliedComment>? = null,
     // 该评论下的子回复总数，用于"展开 N 条回复"入口的显示条件
     val replyCount: Int = 0,
-    val parentCommentId: Long = 0
+    val parentCommentId: Long = 0,
+    val aiCommentLabel: String? = null
 )
 
 @Serializable

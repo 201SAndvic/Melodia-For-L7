@@ -34,6 +34,7 @@ fun FullPlayerLyricsOverlay(
     onPlayPrevious: () -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
+    headerActions: @Composable () -> Unit,
     onMoreClick: () -> Unit
 ) {
     AnimatedVisibility(
@@ -76,6 +77,7 @@ fun FullPlayerLyricsOverlay(
             playMode = playMode,
             onToggleShuffle = onToggleShuffle,
             onToggleRepeat = onToggleRepeat,
+            headerActions = headerActions,
             onMoreClick = onMoreClick
         )
     }

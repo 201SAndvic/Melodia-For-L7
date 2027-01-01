@@ -23,7 +23,7 @@ class PlaybackProgressTracker(
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
-    // Wake the single sampler even when it was waiting for a 1s idle interval.
+    // Playback callbacks wake the sampler after a pause or buffering interval.
     // Do not cancel an in-flight tick: it may be completing queue or persistence work.
     fun refreshClock() { wake.trySend(Unit) }
 
@@ -56,14 +56,14 @@ class PlaybackProgressTracker(
         scope.launch {
             while (true) {
                 // 只有当播放器处于就绪播放状态时，才去轮询更新当前进度，防止在切歌缓冲时读到残留或脏进度值
-                val isReady = controller.playbackState == Player.STATE_READY
-                val playing = isPlaying() && isReady
-                if (playing) {
-                    val curPos = controller.currentPosition
-                    _currentPosition.value = curPos
-                    onTick(curPos)
+                if (!isPlaying() || controller.playbackState != Player.STATE_READY) {
+                    wake.receive()
+                    continue
                 }
-                val delayMs = if (playing) policy.delayMs(_currentPosition.value) else NORMAL_POSITION_INTERVAL_MS
+                val curPos = controller.currentPosition
+                _currentPosition.value = curPos
+                onTick(curPos)
+                val delayMs = policy.delayMs(_currentPosition.value)
                 withTimeoutOrNull(delayMs) { wake.receive() }
             }
         }

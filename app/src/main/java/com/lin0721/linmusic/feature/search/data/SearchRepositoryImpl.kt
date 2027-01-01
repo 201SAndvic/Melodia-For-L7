@@ -5,6 +5,7 @@ import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.model.PlaylistDetail
 import com.lin0721.linmusic.core.network.AppError
 import com.lin0721.linmusic.core.network.apiFlow
+import com.lin0721.linmusic.core.network.WeakNetworkCache
 import com.lin0721.linmusic.core.network.mapToAppError
 import com.lin0721.linmusic.feature.search.data.dto.CloudSearchRequest
 import com.lin0721.linmusic.feature.search.data.dto.HighQualityPlaylistRequest
@@ -26,10 +27,14 @@ private const val TAG = "SearchRepositoryImpl"
 
 class SearchRepositoryImpl(
     private val apiService: SearchApi,
-    private val contentFilter: ContentFilter
+    private val contentFilter: ContentFilter,
+    private val cache: WeakNetworkCache
 ) : SearchRepository {
 
-    override fun getDefaultSearchKeyword(): Flow<Result<String>> = apiFlow(
+    override fun getDefaultSearchKeyword(): Flow<Result<String>> =
+        cache.cached("search:default") { requestDefaultSearchKeyword() }
+
+    private fun requestDefaultSearchKeyword(): Flow<Result<String>> = apiFlow(
         request = { apiService.getSearchDefaultKeyword() },
         isSuccess = { it.isSuccess && it.data != null },
         code = { it.code },
@@ -97,7 +102,10 @@ class SearchRepositoryImpl(
         }
     )
 
-    override fun getHotSearches(): Flow<Result<List<HotSearch>>> = apiFlow(
+    override fun getHotSearches(): Flow<Result<List<HotSearch>>> =
+        cache.cached("search:hot") { requestHotSearches() }
+
+    private fun requestHotSearches(): Flow<Result<List<HotSearch>>> = apiFlow(
         request = { apiService.getHotSearchDetail() },
         isSuccess = { it.isSuccess },
         code = { it.code },
@@ -116,7 +124,10 @@ class SearchRepositoryImpl(
         }
     )
 
-    override fun getPlaylistTags(): Flow<Result<List<PlaylistTag>>> = flow {
+    override fun getPlaylistTags(): Flow<Result<List<PlaylistTag>>> =
+        cache.cached("search:tags") { requestPlaylistTags() }
+
+    private fun requestPlaylistTags(): Flow<Result<List<PlaylistTag>>> = flow {
         val (tags, playlists) = coroutineScope {
             val tagsDeferred = async { apiService.getHighQualityTags() }
             val playlistsDeferred = async {

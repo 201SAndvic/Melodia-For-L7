@@ -28,8 +28,9 @@ fun FullPlayerSheets(
     coverUrl: String,
     sleepTimerRemaining: Long,
     activeQuality: String,
+    actualAudioFormat: String?,
     onPlayAtIndex: (Int) -> Unit,
-    onRemoveAtIndex: (Int) -> Unit,
+    onRemoveAtIndex: (Int, QueueItem) -> Boolean,
     onMoveQueueItem: (from: Int, to: Int) -> Unit,
     onToggleShuffle: () -> Unit,
     onClearQueue: () -> Unit,
@@ -40,6 +41,7 @@ fun FullPlayerSheets(
     onAlbumClick: () -> Unit,
     onArtistClick: () -> Unit,
     onShowTimerClick: () -> Unit,
+    onCommentsClick: () -> Unit,
     onQualitySelected: (String) -> Unit,
     onToggleIntelligence: (Boolean) -> Unit,
     onStartSimilarRoaming: () -> Unit,
@@ -79,6 +81,7 @@ fun FullPlayerSheets(
     if (showMoreOptionsSheet) {
         val albumName = songState.songDetail?.al?.name ?: songState.songWiki?.album ?: "未知专辑"
         SongMoreOptionsSheet(
+            onCommentsClick = onCommentsClick,
             title = title,
             artist = artist,
             coverUrl = coverUrl,
@@ -86,6 +89,7 @@ fun FullPlayerSheets(
             isLiked = songState.isLiked,
             sleepTimerRemaining = sleepTimerRemaining,
             currentQuality = activeQuality,
+            actualAudioFormat = actualAudioFormat,
             onToggleLike = onToggleLike,
             onAlbumClick = onAlbumClick,
             onArtistClick = onArtistClick,

@@ -15,13 +15,15 @@ data class LyricCardColorSettings(
     val maxBrightness: Int = 35,
     val gradientStrength: Int = 100,
     val textTint: Int = 100,
-    val textFollowCover: Boolean = true
+    val textFollowCover: Boolean = true,
+    val showTranslation: Boolean = true
 ) {
     fun normalized() = copy(brightness = brightness.coerceIn(20, 100), saturation = saturation.coerceIn(0, 150),
         maxBrightness = maxBrightness.coerceIn(10, 65), gradientStrength = gradientStrength.coerceIn(0, 100),
         textTint = textTint.coerceIn(0, 100))
 
     fun update(field: LyricCardColorField, value: Int): LyricCardColorSettings = when (field) {
+        LyricCardColorField.SHOW_TRANSLATION -> copy(showTranslation = value != 0)
         LyricCardColorField.ENABLED -> copy(enabled = value != 0)
         LyricCardColorField.BRIGHTNESS -> copy(brightness = value)
         LyricCardColorField.SATURATION -> copy(saturation = value)
@@ -40,7 +42,7 @@ data class LyricCardColorSettings(
     }
 }
 
-enum class LyricCardColorField { ENABLED, BRIGHTNESS, SATURATION, LIMIT_BRIGHTNESS, MAX_BRIGHTNESS, GRADIENT_STRENGTH, TEXT_TINT, TEXT_FOLLOW_COVER }
+enum class LyricCardColorField { ENABLED, BRIGHTNESS, SATURATION, LIMIT_BRIGHTNESS, MAX_BRIGHTNESS, GRADIENT_STRENGTH, TEXT_TINT, TEXT_FOLLOW_COVER, SHOW_TRANSLATION }
 
 data class DisplayLyricCardColors(
     val main: LyricCardColorSettings = LyricCardColorSettings.NEUTRAL,

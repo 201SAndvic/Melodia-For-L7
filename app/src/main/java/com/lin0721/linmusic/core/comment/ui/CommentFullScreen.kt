@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.comment.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +73,10 @@ fun CommentFullScreen(
     onRetry: () -> Unit
 ) {
     var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
+    val blockedUsers = CommentFilters.current().users
+    LaunchedEffect(blockedUsers) {
+        if (replyTarget?.user?.userId?.toString() in blockedUsers.keys) replyTarget = null
+    }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     Column(
@@ -104,7 +109,7 @@ fun CommentFullScreen(
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
-            Box(modifier = Modifier.size(40.dp))
+            CommentBlacklist()
         }
 
         // 排序胶囊栏：常驻顶部，不受内容区加载态影响
@@ -148,8 +153,7 @@ fun CommentFullScreen(
                     }
                 }
                 is CommentsState.Success -> {
-                    val allComments = (commentsState.hotComments + commentsState.comments)
-                        .distinctBy { it.commentId }
+                    val allComments = rememberVisibleComments(commentsState)
 
                     if (allComments.isEmpty()) {
                         Box(
@@ -157,20 +161,21 @@ fun CommentFullScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "暂无评论",
+                                text = if (commentsState.hasMore) "加载更多评论" else "暂无评论",
+                                modifier = Modifier.clickable(enabled = commentsState.hasMore && !commentsState.isLoadingMore, onClick = onLoadMore),
                                 color = TextGray,
                                 fontSize = 14.sp
                             )
                         }
                     } else {
                         val listState = rememberLazyListState()
-                        val shouldLoadMore by remember(listState) {
+                        val shouldLoadMore by remember(listState, allComments.size) {
                             derivedStateOf {
                                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                                 lastVisible >= allComments.size - 3
                             }
                         }
-                        LaunchedEffect(shouldLoadMore, commentsState.hasMore, commentsState.isLoadingMore) {
+                        LaunchedEffect(shouldLoadMore, commentsState.hasMore, allComments.size) {
                             if (shouldLoadMore && commentsState.hasMore && !commentsState.isLoadingMore) {
                                 onLoadMore()
                             }
@@ -204,6 +209,9 @@ fun CommentFullScreen(
                                         { onDeleteClick(comment) }
                                     } else null
                                 )
+                            }
+                            if (commentsState.hasMore && !commentsState.isLoadingMore) {
+                                item { androidx.compose.material3.TextButton(onClick = onLoadMore) { Text("加载更多") } }
                             }
                             if (commentsState.isLoadingMore) {
                                 item {

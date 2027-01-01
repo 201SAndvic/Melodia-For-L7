@@ -131,7 +131,13 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
 
     // 每个 Tab 各自持有滚动位置，切换 Tab 时不丢失浏览进度
-    val resultListStates = remember { SearchType.entries.associateWith { LazyListState() } }
+    val resultListStates = SearchType.entries.associateWith { type ->
+        androidx.compose.runtime.key(type) {
+            androidx.compose.runtime.saveable.rememberSaveable(inputState.query, inputState.submission, saver = LazyListState.Saver) {
+                LazyListState()
+            }
+        }
+    }
 
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
     var collectSongId by remember { mutableStateOf<Long?>(null) }
@@ -342,7 +348,7 @@ fun SearchScreen(
                                     viewModel.prepareCollectDialog(songId)
                                 },
                                 onOpenMoreOptions = { track ->
-                                    if (userProfile == null) showLoginSheet = true else optionsTrack = track
+                                    optionsTrack = track
                                 }
                             )
                         }
@@ -580,8 +586,7 @@ private fun SearchResultsList(
                                     id = track.id,
                                     title = track.name,
                                     artist = track.ar.joinToString(" / ") { it.name },
-                                    coverUrl = track.al.picUrl,
-                                    isVip = track.fee == 1
+                                    coverUrl = track.al.picUrl
                                 ),
                                 isActive = isActive,
                                 isPlaying = isPlaying,
