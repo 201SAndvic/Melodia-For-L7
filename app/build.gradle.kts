@@ -36,7 +36,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.vic201.l7melodia"
+        applicationId = "com.lin0721.linmusic.l7"
         minSdk = 26
         targetSdk = 36
         // CI 打 tag 发布时通过 -PreleaseVersionCode/-PreleaseVersionName 覆盖，本地构建保持默认值
